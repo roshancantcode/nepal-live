@@ -97,7 +97,7 @@ export async function onRequest(context) {
     }
     if (name === 'cameras') {
       const list = await (await fetch(new URL('/data/cameras.json', url), { cf: { cacheTtl: 300 } })).json();
-      return json({ updated: Date.now(), items: list.map(({ channel, match, ...c }) => c) }, 300);
+      return json({ updated: Date.now(), snapshot: true, items: list.map(({ channel, match, ...c }) => c) }, 300);
     }
     if (name === 'route') return json(await route(url.searchParams.get('pts') || ''), 60);
     if (name === 'flight') return json({ updated: Date.now(), items: await flight(url.searchParams.get('hex') || '', url.searchParams.get('call') || '') }, 21600);

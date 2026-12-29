@@ -224,6 +224,8 @@ async function load(kind) {
     const r = await fetch(`/api/${kind}`);
     const d = await r.json();
     if (!r.ok) throw new Error(d.error);
+    // The hosted version has no video relay. It says so here, with the camera list.
+    if (kind === 'cameras') snapshotMode = !!d.snapshot;
     S.info[kind] = { updated: d.updated, error: d.error };
     // Satellites pass over the whole region; everything else must be inside Nepal.
     const kept = S.sel?.kind === kind && d.items.find((x) => x.id === S.sel.id);
@@ -235,7 +237,7 @@ async function load(kind) {
   } catch (e) {
     S.info[kind] = { ...S.info[kind], error: e.message || 'Not reachable' };
   } finally {
-    setTimeout(load, (S.info[kind]?.error ? Math.min(30, L.every) : L.every) * 1000, kind);
+    setTimeout(load, (S.info[kind]?.error ? Math.min(30, L.every) : snapshotMode && kind === 'planes' ? 30 : L.every) * 1000, kind); // hosted: fewer calls, free quota
     drawPanel();
     if (L.dated || kind === 'rivers') drawFeed();
   }
@@ -464,7 +466,6 @@ function stopFollow() {
 let lastFrame = 0;
 let smooth = null;
 function frame(t) {
-  fetch('/api/watch/_probe').then((r) => r.json()).then((d) => { snapshotMode = !!d.snapshot; }).catch(() => {});
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (t - lastFrame) / 1000);
   lastFrame = t;
@@ -703,7 +704,7 @@ function wall() {
   const ul = el('ul');
   ul.append(...[...S.data.cameras].sort((a, b) => b.live - a.live).map((c) => {
     const li = el('li'); const b = btn('', () => select('cameras', c.id, true)); const s = el('div', 'screen');
-    s.append(Object.assign(el('img'), { src: `/api/still/${c.id}?t=${Math.floor(Date.now() / 6e4)}`, alt: '', loading: 'lazy' }), el('span', `state mono ${c.live ? 'live' : ''}`, c.live ? 'Live' : 'Offline'));
+    s.append(Object.assign(el('img'), { src: `/api/still/${c.id}?t=${Math.floor(Date.now() / 6e4)}`, alt: '', loading: 'lazy' }), el('span', `state mono ${c.live && !snapshotMode ? 'live' : ''}`, c.live ? (snapshotMode ? 'Snapshot' : 'Live') : 'Offline'));
     b.append(s, el('b', '', c.name), el('small', '', c.place)); li.append(b); return li;
   }));
   w.replaceChildren(head, ul);

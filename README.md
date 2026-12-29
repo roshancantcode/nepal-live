@@ -6,7 +6,8 @@ with everything outside the border masked away.
 
 Runs entirely on your own PC. No account, no API keys, no tracking.
 
-![Nepal Live](docs/preview.jpg)
+**Try it now: [nepal-live.pages.dev](https://nepal-live.pages.dev)**. Nothing to install. The hosted version shows
+camera snapshots; run it on your own PC for live video.
 
 ## What it shows
 
