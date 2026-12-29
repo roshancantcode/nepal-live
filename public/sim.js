@@ -15,7 +15,8 @@ export const VEHICLES = {
   otter: { name: 'Twin Otter', text: 'The Lukla classic. Slow and forgiving.', air: true, min: 28, max: 105, accel: 0.5, roll: 62, turnRate: 30, gear: 1.8, back: 27, up: 7, keys: 'plane' },
   jet: { name: 'Airliner', text: 'Fast and heavy. Give it room.', air: true, min: 65, max: 260, accel: 0.35, roll: 48, turnRate: 17, gear: 3.4, back: 62, up: 15, keys: 'plane' },
   heli: { name: 'Helicopter', text: 'Hover anywhere. Land on a peak.', air: true, hover: true, max: 75, accel: 0.9, turnRate: 65, gear: 1.5, back: 19, up: 5.5, keys: 'heli' },
-  bullet: { name: 'Bullet', text: 'Ride any road in Nepal.', max: 34, accel: 0.55, turnRate: 75, gear: 0, back: 5.2, up: 1.9, keys: 'bike' },
+  drone: { name: 'Camera drone', text: 'Slip between houses and over rooftops.', air: true, hover: true, strafe: true, close: true, max: 17, accel: 1.8, turnRate: 95, gear: 0.09, size: 0.3, back: 1.55, up: 0.42, height: 28, keys: 'drone' },
+  bullet: { name: 'Bullet', text: 'Ride any road in Nepal.', close: true, max: 34, accel: 0.55, turnRate: 75, gear: 0, back: 5.2, up: 1.9, keys: 'bike' },
 };
 export const STARTS = {
   air: [['Kathmandu', 85.359, 27.68, 340], ['Lukla', 86.712, 27.668, 20], ['Everest', 86.82, 27.9, 60], ['Pokhara', 83.98, 28.16, 330], ['Annapurna', 83.88, 28.44, 0], ['Mustang', 83.72, 28.74, 30], ['Rara Lake', 82.08, 29.44, 10]],
@@ -24,6 +25,7 @@ export const STARTS = {
 const KEYS = {
   plane: [['W / S', 'nose down / up'], ['A / D', 'bank'], ['Shift', 'more power'], ['Space', 'less power'], ['F', 'boost']],
   heli: [['W / S', 'forward / back'], ['A / D', 'turn'], ['Shift', 'climb'], ['Space', 'descend'], ['F', 'boost']],
+  drone: [['W A S D', 'move'], ['Q / E', 'turn'], ['Shift / Space', 'up / down'], ['Up / Down arrows', 'tilt camera'], ['F', 'fast']],
   bike: [['W / S', 'throttle / brake'], ['A / D', 'steer'], ['F', 'boost'], ['H', 'horn']],
 };
 const COURSES = {
@@ -47,12 +49,12 @@ function sound(kind) {
   }
   const len = audio.sampleRate * 2; const buf = audio.createBuffer(1, len, audio.sampleRate); const d = buf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
   const noise = audio.createBufferSource(); noise.buffer = buf; noise.loop = true; const filter = audio.createBiquadFilter(); filter.type = kind === 'jet' ? 'bandpass' : 'lowpass'; noise.connect(filter); filter.connect(out); noise.start(); nodes.push(noise);
-  const tone = osc('sawtooth', kind === 'jet' ? 0.03 : 0.16);
+  const tone = osc('sawtooth', kind === 'jet' ? 0.03 : kind === 'drone' ? 0.07 : 0.16);
   const chop = kind === 'heli' ? (() => { const l = audio.createOscillator(); const g = audio.createGain(); l.frequency.value = 13; g.gain.value = 0.12; l.connect(g); g.connect(out.gain); l.start(); nodes.push(l); return g; })() : null;
-  return { set(power, speed, on) { const now = audio.currentTime; out.gain.setTargetAtTime(on ? 0.1 + power * 0.09 : 0, now, 0.15); if (chop) chop.gain.setTargetAtTime(on ? 0.1 : 0, now, 0.1); filter.frequency.setTargetAtTime(kind === 'jet' ? 500 + power * 900 : 260 + power * 300, now, 0.2); tone.frequency.setTargetAtTime(kind === 'jet' ? 190 + power * 160 : 55 + power * 45, now, 0.2); }, stop() { out.gain.setTargetAtTime(0, audio.currentTime, 0.05); setTimeout(() => { nodes.forEach((n) => n.stop()); out.disconnect(); }, 400); } };
+  return { set(power, speed, on) { const now = audio.currentTime; out.gain.setTargetAtTime(on ? 0.1 + power * 0.09 : 0, now, 0.15); if (chop) chop.gain.setTargetAtTime(on ? 0.1 : 0, now, 0.1); filter.frequency.setTargetAtTime(kind === 'jet' ? 500 + power * 900 : 260 + power * 300, now, 0.2); tone.frequency.setTargetAtTime(kind === 'jet' || kind === 'drone' ? 190 + power * 160 : 55 + power * 45, now, 0.2); }, stop() { out.gain.setTargetAtTime(0, audio.currentTime, 0.05); setTimeout(() => { nodes.forEach((n) => n.stop()); out.disconnect(); }, 400); } };
 }
 
-export function createSim({ map, canvas, hud, inNepal, place, toast, onExit, soundOn, earth }) {
+export function createSim({ map, canvas, hud, inNepal, place, toast, onExit, soundOn, walls }) {
   let v = null; let raf = null;
   const keys = new Set(); const touch = { x: 0, y: 0, up: false, down: false, boost: false };
   const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
@@ -72,7 +74,7 @@ export function createSim({ map, canvas, hud, inNepal, place, toast, onExit, sou
   const DRIVE = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'track', 'busway']);
   function readRoads() {
     const kx = M * Math.cos(v.lat * rad); const lines = [];
-    const R = 260;
+    const R = v.snapped ? 260 : 1500;
     for (const f of map.querySourceFeatures('osm', { sourceLayer: 'transportation' })) {
       if (!DRIVE.has(f.properties.class)) continue;
       for (const line of f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : f.geometry.type === 'LineString' ? [f.geometry.coordinates] : []) {
@@ -87,24 +89,43 @@ export function createSim({ map, canvas, hud, inNepal, place, toast, onExit, sou
     const names = map.querySourceFeatures('osm', { sourceLayer: 'transportation_name' }); let best = 45; v.road = '';
     for (const f of names) for (const line of f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : f.geometry.type === 'LineString' ? [f.geometry.coordinates] : []) for (let i = 1; i < line.length; i++) { const n = near(line[i - 1], line[i]); if (n.d < best) { best = n.d; v.road = f.properties['name:en'] || f.properties['name:latin'] || f.properties.name || f.properties.ref || ''; } }
   }
-  function near(a, b) {
-    const kx = M * Math.cos(v.lat * rad);
-    const ax = (a[0] - v.lon) * kx; const ay = (a[1] - v.lat) * M; const dx = (b[0] - v.lon) * kx - ax; const dy = (b[1] - v.lat) * M - ay;
+  function near(a, b, p = v) {
+    const kx = M * Math.cos(p.lat * rad);
+    const ax = (a[0] - p.lon) * kx; const ay = (a[1] - p.lat) * M; const dx = (b[0] - p.lon) * kx - ax; const dy = (b[1] - p.lat) * M - ay;
     const t = clamp(-(ax * dx + ay * dy) / (dx * dx + dy * dy || 1), 0, 1);
     const x = ax + t * dx; const y = ay + t * dy;
     return { d: Math.hypot(x, y), x, y, dir: Math.atan2(dx, dy) / rad };
   }
-  function nearestRoad(heading) {
+  function nearestRoad(heading, p = v) {
     let best = null;
     for (const [a, b] of v.roads || []) {
-      const n = near(a, b);
-      if (n.d > 90 && best) continue;
+      const n = near(a, b, p);
+      if (n.d > 90 && v.snapped) continue;
       let off = turn(heading, n.dir); if (Math.abs(off) > 90) off = turn(heading, n.dir + 180);
       // At a junction, prefer the road that continues straight on.
       const score = n.d + Math.abs(off) * 0.16;
       if (!best || score < best.score) best = { ...n, off, score };
     }
     return best;
+  }
+
+  // ---- solid buildings around the vehicle, kept fresh by a background worker
+  function roofAt(p) {
+    let top = 0;
+    for (const { ring: r, box: b, height } of v.solid || []) {
+      if (height <= top || p.lon < b[0] || p.lon > b[2] || p.lat < b[1] || p.lat > b[3]) continue;
+      let c = false;
+      for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if (r[i + 1] > p.lat !== r[j + 1] > p.lat && p.lon < ((r[j] - r[i]) * (p.lat - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) c = !c;
+      if (c) top = height;
+    }
+    return top;
+  }
+  function lookAround(dt) {
+    v.lookT = (v.lookT || 0) - dt;
+    if (!walls || v.lookT > 0) return;
+    v.lookT = 0.8; const mine = v;
+    walls.onmessage = (e) => { if (v === mine) v.solid = e.data; };
+    walls.postMessage({ lon: v.lon, lat: v.lat, radius: 110 });
   }
 
   // ---- movement
@@ -122,13 +143,17 @@ export function createSim({ map, canvas, hud, inNepal, place, toast, onExit, sou
   }
   function hover(dt, x, y, up, slow, boost) {
     const c = v.spec;
-    const goal = -y * c.max * (boost ? 4 : 1) * (y > 0 ? 0.35 : 1);
-    v.speed = ease(v.speed, goal, c.accel, dt);
+    const goal = -y * c.max * (boost ? (c.strafe ? 2.4 : 4) : 1) * (y > 0 ? 0.35 : 1);
+    v.speed = ease(v.speed, goal * (c.strafe && y > 0 ? 2.6 : 1), c.accel, dt);
+    if (c.strafe) {
+      v.side = ease(v.side || 0, clamp(x - touch.x, -1, 1) * c.max * 0.8 * (boost ? 2 : 1), c.accel, dt);
+      x = (down('e') ? 1 : 0) - (down('q') ? 1 : 0) + touch.x; // the touch stick turns, keys slide
+    }
     v.yaw = ease(v.yaw || 0, x, 4, dt);
     v.heading += v.yaw * c.turnRate * dt;
-    v.roll = v.yaw * clamp(v.speed / 40, -1, 1) * 24;
-    v.pitch = ease(v.pitch, clamp(-v.speed * 0.28, -20, 14), 3, dt);
-    v.vs = ease(v.vs, (up - slow) * (boost ? 45 : 14), 2.2, dt);
+    v.roll = c.strafe ? ease(v.roll, clamp(v.side * 1.5, -24, 24), 5, dt) : v.yaw * clamp(v.speed / 40, -1, 1) * 24;
+    v.pitch = ease(v.pitch, clamp(-v.speed * (c.strafe ? 1.1 : 0.28), -22, 14), 3, dt);
+    v.vs = ease(v.vs, (up - slow) * (c.strafe ? (boost ? 14 : 6) : boost ? 45 : 14), 2.2, dt);
     v.alt += v.vs * dt;
     v.power = clamp(0.35 + Math.abs(v.speed) / c.max * 0.4 + Math.max(0, v.vs) * 0.02, 0, 1);
   }
@@ -137,35 +162,57 @@ export function createSim({ map, canvas, hud, inNepal, place, toast, onExit, sou
     v.roadT = (v.roadT || 0) - dt;
     if (v.roadT <= 0) { readRoads(); v.roadT = v.snapped ? 0.7 : 0.25; }
     const r = nearestRoad(v.heading);
-    if (r && !v.snapped && r.d < 400 && map.getZoom() > 15 && map.areTilesLoaded()) { v.lon += r.x / (M * Math.cos(v.lat * rad)); v.lat += r.y / M; v.heading += r.off; v.view = v.heading; v.snapped = true; return; }
+    if (r && !v.snapped && r.d < 1500 && map.getZoom() > 15 && map.isSourceLoaded('osm')) { v.lon += r.x / (M * Math.cos(v.lat * rad)); v.lat += r.y / M; v.heading += r.off; v.view = v.heading; v.snapped = true; return; }
     v.off = !r || r.d > 7;
-    const top = c.max * (boost ? 1.9 : 1) * (v.off ? 0.4 : 1);
+    v.verge = !r || r.d > 3; // on the road itself, ignore outlines that overlap it
+    // Hands off the bars: aim at the road a moment ahead, and ease off for bends.
+    let bend = 0; let aim = 0;
+    if (r && r.d < 45 && Math.abs(x) < 0.05 && v.speed > 0.8) {
+      for (const t of [0.7, 1.7]) {
+        const p = shift(v, Math.max(6, v.speed * t), v.heading); const n = nearestRoad(v.heading, p);
+        if (!n || n.d > 60) continue;
+        const to = turn(v.heading, Math.atan2((p.lon - v.lon) * M * Math.cos(v.lat * rad) + n.x, (p.lat - v.lat) * M + n.y) / rad);
+        if (t < 1) aim = to; bend = Math.max(bend, Math.abs(to), Math.abs(n.off) * 0.7);
+      }
+    }
+    const top = c.max * (boost ? 1.9 : 1) * (v.off ? 0.4 : 1) * clamp(1.12 - bend / 48, 0.22, 1);
     if (brake) v.speed = Math.max(v.speed > 0.5 ? 0 : -4, v.speed - brake * (v.speed > 0.5 ? 16 : 5) * dt);
-    else v.speed = ease(v.speed, gas * top, gas ? c.accel : 0.28, dt);
+    else v.speed = ease(v.speed, gas * top, gas ? (v.speed > top ? 2.6 : c.accel) : 0.28, dt);
     v.steer = ease(v.steer, x, 5, dt);
     const grip = clamp(Math.abs(v.speed) / 5, 0, 1) / (1 + Math.max(0, v.speed) / 26);
     v.heading += v.steer * c.turnRate * grip * Math.sign(v.speed || 1) * dt;
-    // Hands off the bars: follow the road and drift back to it.
-    if (r && r.d < 14 && Math.abs(x) < 0.05 && v.speed > 1) {
-      const side = r.x * Math.cos(v.heading * rad) - r.y * Math.sin(v.heading * rad);
-      if (Math.abs(r.off) < 65) v.heading += clamp(r.off * 3.4 + side * 3, -95, 95) * dt;
-      const pull = 1 - Math.exp(-1.6 * dt); v.lon += (r.x * pull) / (M * Math.cos(v.lat * rad)); v.lat += (r.y * pull) / M;
-    }
-    v.roll = ease(v.roll, clamp(v.steer * Math.min(1, v.speed / 14) * 34, -38, 38), 6, dt);
+    if (aim) { const go = clamp(aim * 3.6, -115, 115); v.heading += go * dt; v.lean = go / 90; } else v.lean = 0;
+    v.roll = ease(v.roll, clamp((v.steer + (v.lean || 0)) * Math.min(1, v.speed / 14) * 34, -38, 38), 6, dt);
     v.power = Math.max(gas, boost ? 1 : 0);
   }
 
   function step(dt) {
     const x = clamp((down('d', 'arrowright') ? 1 : 0) - (down('a', 'arrowleft') ? 1 : 0) + touch.x, -1, 1);
-    const y = clamp((down('s', 'arrowdown') ? 1 : 0) - (down('w', 'arrowup') ? 1 : 0) + touch.y, -1, 1);
+    const y = clamp((down('s', ...(v.spec.strafe ? [] : ['arrowdown'])) ? 1 : 0) - (down('w', ...(v.spec.strafe ? [] : ['arrowup'])) ? 1 : 0) + touch.y, -1, 1);
+    if (v.spec.strafe) v.gimbal = clamp((v.gimbal || 0) + ((down('arrowup') ? 1 : 0) - (down('arrowdown') ? 1 : 0)) * 45 * dt, -75, 30);
     const up = down('shift') || touch.up ? 1 : 0; const slow = down(' ') || touch.down ? 1 : 0; const boost = down('f') || touch.boost;
     const c = v.spec;
+    if (x || y || up || slow) v.moved = true;
     if (c.hover) hover(dt, x, y, up, slow, boost); else if (c.air) fly(dt, x, y, up, slow, boost); else ride(dt, x, slow ? 1 : y, boost);
-    const next = shift(v, v.speed * Math.cos((c.air && !c.hover ? v.pitch : 0) * rad) * dt, v.heading);
+    const was = { lat: v.lat, lon: v.lon };
+    let next = shift(v, v.speed * Math.cos((c.air && !c.hover ? v.pitch : 0) * rad) * dt, v.heading);
+    if (v.side) next = shift(next, v.side * dt, v.heading + 90);
     if (inNepal(next)) { v.lat = next.lat; v.lon = next.lon; } else { v.heading += 180; v.view = v.heading; v.speed *= 0.5; toast('That is the border. Turning you around.'); }
     v.heading = (v.heading + 360) % 360;
+    if (c.close) lookAround(dt);
+    if (c.close && (c.air ? v.alt - v.floor < 45 : v.verge)) {
+      const way = Math.atan2((v.lon - was.lon) * Math.cos(v.lat * rad), v.lat - was.lat) / rad; const nose = shift(v, c.air ? 0.45 : 1.2, way);
+      const top = roofAt(nose);
+      if (top > (c.air ? v.alt - v.floor : 0)) {
+        const out = roofAt(was) ? 0 : 1;
+        if (out) { v.lat = was.lat; v.lon = was.lon; v.speed *= -0.25; v.side = -(v.side || 0) * 0.25; } else if (!c.air) v.speed = clamp(v.speed, -4, 4);
+      }
+      v.roof = c.air ? roofAt(v) : 0;
+    }
     v.floor = elevation(v, v.floor);
     if (!c.air) { v.alt = v.alt == null ? v.floor : ease(v.alt, v.floor, 9, dt); const ahead = elevation(shift(v, 9, v.heading), v.floor); v.pitch = ease(v.pitch, clamp(Math.atan2(ahead - v.floor, 9) / rad, -22, 22), 3, dt); return; }
+    // A drone may land on a roof it is above.
+    if (c.close && v.roof && v.alt - v.floor > v.roof - 1.2) { if (v.alt - v.floor < v.roof + c.gear) { v.alt = v.floor + v.roof + c.gear; v.vs = Math.max(0, v.vs); } }
     const height = v.alt - v.floor - c.gear;
     v.ground = height <= 0.05;
     if (height < 0) {
@@ -193,30 +240,27 @@ export function createSim({ map, canvas, hud, inNepal, place, toast, onExit, sou
     }
   }
 
-  // ---- one eye for the map, the vehicle and Google 3D
+  // ---- one eye for the map and the vehicle
   function look(dt) {
     const c = v.spec; const inside = v.cam === 1; const far = (v.cam === 2 ? 2.4 : 1) * (innerWidth < innerHeight ? 1.9 : 1);
     v.view = inside ? v.heading : v.view + turn(v.view, v.heading) * (1 - Math.exp(-(c.air ? 2.6 : 5) * dt));
     let eye; let pitch; let roll = 0; let alt;
     if (inside) {
-      eye = shift(v, c.air ? c.back * 0.32 : 0.1, v.heading); alt = v.alt + (c.air ? c.up * 0.1 + 1 : 1.55);
-      pitch = 90 + v.pitch * (c.air ? 1 : 0.8) - (c.air ? 3 : 5); roll = c.air ? v.roll : v.roll * 0.5;
+      eye = shift(v, c.air ? c.back * 0.32 : 0.1, v.heading); alt = v.alt + (c.strafe ? 0 : c.air ? c.up * 0.1 + 1 : 1.55);
+      pitch = c.strafe ? 84 + (v.gimbal || 0) : 90 + v.pitch * (c.air ? 1 : 0.8) - (c.air ? 3 : 5); roll = c.strafe ? 0 : c.air ? v.roll : v.roll * 0.5;
     } else {
       eye = shift(v, -c.back * far, v.view); alt = v.alt + c.up * far;
       pitch = 90 - Math.atan2(c.up * far * (c.air ? 0.72 : 0.42), c.back * far) / rad + v.pitch * (c.air ? 0.35 : 0.5); roll = c.air ? v.roll * 0.22 : v.roll * 0.12;
+      if (c.strafe) { pitch = 80 + (v.gimbal || 0) * 0.7; roll = 0; }
       if (c.air && !c.hover) alt -= Math.sin(v.pitch * rad) * c.back * far * 0.45;
     }
-    alt = Math.max(alt, elevation(eye, v.floor) + (c.air ? 3 : 1.1));
-    pitch = clamp(pitch, 25, 128);
+    alt = Math.max(alt, elevation(eye, v.floor) + (c.air && !c.close ? 3 : c.air ? 0.25 : 1.1));
+    pitch = clamp(pitch, 12, 128);
     v.eye = { ...eye, alt, heading: v.view, pitch, roll };
-    if (earth?.active()) earth.move(v.eye);
-    {
-      // The map keeps following under Google 3D, because it supplies the ground height and the roads.
-      // Aim at a close point on the line of sight, so the map loads detail for here and not for the horizon.
-      const reach = Math.max(c.air ? 60 : 14, (alt - v.floor) * 1.15);
-      const aim = shift(eye, Math.sin(pitch * rad) * reach, v.view);
-      map.jumpTo({ ...map.calculateCameraOptionsFromTo([eye.lon, eye.lat], alt, [aim.lon, aim.lat], alt - Math.cos(pitch * rad) * reach), bearing: v.view, pitch, roll });
-    }
+    // Aim at a close point on the line of sight, so the map loads detail for here and not for the horizon.
+    const reach = c.close ? 10.5 : Math.max(60, (alt - v.floor) * 1.15);
+    const aim = shift(eye, Math.sin(pitch * rad) * reach, v.view);
+    map.jumpTo({ ...map.calculateCameraOptionsFromTo([eye.lon, eye.lat], alt, [aim.lon, aim.lat], alt - Math.cos(pitch * rad) * reach), bearing: v.view, pitch, roll });
 
     const b = v.view * rad; const p = pitch * rad; const kx = M * Math.cos(v.lat * rad);
     const f = new T.Vector3(Math.sin(b) * Math.sin(p), Math.cos(b) * Math.sin(p), -Math.cos(p));
@@ -228,7 +272,7 @@ export function createSim({ map, canvas, hud, inNepal, place, toast, onExit, sou
     rig.rotation.set(v.pitch * rad, v.roll * rad, -v.heading * rad);
     rig.visible = !inside || !c.air;
     if (inside && !c.air) v.model.group.traverse((o) => { o.visible = true; });
-    const h = v.alt - v.floor; const size = c.air ? c.back * 0.28 : 0.55;
+    const h = v.alt - v.floor; const size = c.size || (c.air ? c.back * 0.28 : 0.55);
     shadow.visible = h < 400; shadow.position.set(0, 0, -h + 0.04); shadow.scale.set(size * (c.air ? 1 : 0.5), size * (c.air ? 1 : 1.75), 1); shadow.rotation.z = -v.heading * rad; shadow.material.opacity = 0.32 * clamp(1 - h / 400, 0, 1);
     const w = innerWidth; const ht = innerHeight; const ratio = Math.min(devicePixelRatio, 2);
     if (canvas.width !== Math.floor(w * ratio) || canvas.height !== Math.floor(ht * ratio)) { renderer.setPixelRatio(ratio); renderer.setSize(w, ht, false); camera.aspect = w / ht; camera.updateProjectionMatrix(); }
@@ -265,7 +309,7 @@ export function createSim({ map, canvas, hud, inNepal, place, toast, onExit, sou
     const spec = VEHICLES[kind]; const c = withCourse ? COURSES.air : null;
     let [lon, lat, heading] = c ? c.from : at;
     v = { kind, spec, lon, lat, heading: heading || 0, view: heading || 0, pitch: 0, roll: 0, steer: 0, vs: 0, cam: 0, power: spec.air ? 0.55 : 0, speed: spec.hover || !spec.air ? 0 : spec.min + (spec.max - spec.min) * 0.55, floor: elevation({ lon, lat }, 1300), roads: [] };
-    v.alt = c ? c.from[3] : spec.air ? v.floor + (spec.hover ? 250 : 900) : null; if (v.alt == null) v.alt = v.floor;
+    v.alt = c ? c.from[3] : spec.air ? v.floor + (spec.height || (spec.hover ? 250 : 900)) : null; if (v.alt == null) v.alt = v.floor;
     v.settle = spec.air && !c;
     v.model = MODELS[kind](); rig.clear(); rig.add(v.model.group);
     if (c) v.course = { ...c, at: 0, start: performance.now() };
@@ -274,8 +318,8 @@ export function createSim({ map, canvas, hud, inNepal, place, toast, onExit, sou
     canvas.hidden = false;
     addEventListener('keydown', onKey, true); addEventListener('keyup', onKey, true); addEventListener('blur', blur);
     last = performance.now(); raf = requestAnimationFrame(frame);
-    // Terrain at the start may still be loading; lift clear of it once it is known.
-    if (spec.air && !c) { let n = 0; const id = setInterval(() => { if (!v || n++ > 12) return clearInterval(id); if (v.alt < v.floor + (spec.hover ? 25 : 450) && !v.ground) v.alt = v.floor + (spec.hover ? 200 : 700); }, 500); }
+    // Terrain at the start may still be loading. Hold the starting height above it until the pilot takes over.
+    if (spec.air && !c) { const mine = v; const lift = spec.height || (spec.hover ? 200 : 700); let n = 0; const id = setInterval(() => { if (v !== mine || n++ > 24 || (v.moved && spec.hover)) return clearInterval(id); if (spec.hover) { v.alt = v.floor + lift; v.vs = 0; } else if (v.alt < v.floor + 300 && n < 8) v.alt = v.floor + lift; }, 400); }
   }
   function stop(silent) {
     if (!v) return;

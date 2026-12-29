@@ -8,9 +8,8 @@
 [hidden] { display: none !important; }
 html, body { height: 100%; overflow: hidden; background: var(--void); overscroll-behavior: none; }
 body { color: var(--text); font: 13px/1.45 'Geist Sans', 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; }
-#map, #earth, #boxes, #scan, #scene { position: fixed; inset: 0; width: 100%; height: 100%; }
+#map, #boxes, #scan, #scene { position: fixed; inset: 0; width: 100%; height: 100%; }
 #boxes, #scan, #cross, #scene { pointer-events: none; }
-#earth > * { width: 100%; height: 100%; display: block; }
 button { font: inherit; color: inherit; background: none; border: 0; border-radius: 6px; padding: 6px 10px; cursor: pointer; }
 button:hover { background: var(--hover); color: var(--ink); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -168,7 +167,7 @@ body[data-mode=normal] #hud, .game #hud { display: none; }
 #pads { display: none; }
 @media (pointer: coarse) {
   .game #pads { display: block; }
-  #cockpit-keys { visibility: hidden; }
+  #cockpit-keys { visibility: hidden; height: 0; overflow: hidden; }
   #cockpit { bottom: auto; top: 64px; gap: 16px; }
   .gauge b { font-size: 24px; }
   .gauge:nth-child(-n+3) { min-width: 62px; }

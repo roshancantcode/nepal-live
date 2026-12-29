@@ -25,8 +25,9 @@ in all 77 districts, then fly over the Himalaya or ride a Bullet through real st
 
 ## Fly and ride
 
-Pick a **Twin Otter**, **airliner** or **helicopter**, or ride a **Bullet**. Start from Kathmandu, Lukla, Everest, Pokhara
-and more, or from wherever the map is. The **Everest run** is a race through 7 rings.
+Fly a **Twin Otter**, **airliner**, **helicopter** or **camera drone**, or ride a **Bullet**. Type the name of **your own town or
+village**, use your location, or start from Kathmandu, Lukla, Everest and more. Buildings are solid for the drone and the
+Bullet, and the drone can land on roofs. The **Everest run** is a race through 7 rings.
 
 | | Plane | Helicopter | Bullet |
 |---|---|---|---|
@@ -36,7 +37,8 @@ and more, or from wherever the map is. The **Everest run** is a race through 7 r
 | F | boost | boost | boost |
 
 C changes the camera, P pauses, H is the horn, Esc exits. Phones get a touch stick.
-Let go of the handlebars and the Bullet follows the road.
+Let go of the handlebars and the Bullet follows the road and slows for bends. The drone moves with W A S D, turns with Q E,
+and tilts its camera with the arrow keys.
 
 ## Map controls
 
@@ -45,11 +47,16 @@ T switches 2D and 3D, 0 shows all of Nepal, M measures, / searches.
 
 **Settings** has five colour themes, your own accent colour, speed, picture quality and sound.
 
-## Google 3D (optional)
+## No keys, no bills
 
-Add your own Google Maps key in Settings for Google Satellite, Google Map and photorealistic 3D. The key needs
-Maps JavaScript API, Map Tiles API and billing. Google may charge for use. It is stored only in your browser;
-restrict it to your website in Google Cloud.
+Everything 3D comes from open data and needs no account:
+
+- **Buildings:** Overture Maps outlines, including ones found in satellite images, so small towns and villages have them too.
+- **Terrain:** Copernicus heights through Mapterhorn, with AWS terrain as a backup.
+- **Imagery:** Esri World Imagery, with extra detail in the Kathmandu Valley.
+- **Roads and names:** OpenStreetMap.
+
+Building outlines and roads are real. Most building heights, and all windows and wall colours, are made up, because nobody has mapped them.
 
 ## Run it on your PC
 
@@ -73,6 +80,7 @@ functions/api/       the same API on Cloudflare Pages
 public/app.js        the map and interface
 public/sim.js        flying and riding
 public/models.js     the vehicles
+public/walls.js      background worker that makes buildings solid
 public/data/         places, districts and borders
 ```
 
@@ -85,6 +93,7 @@ Run the checks with `node test.mjs`.
 - Aircraft appear only where volunteers run receivers.
 - The simulator is a game, not for real navigation. Neither is the map.
 - Every camera is one its owner chose to make public. Please do not add private or unsecured cameras.
-- Your browser loads maps, Wikipedia text, weather and radio directly from those services.
+- Dense cities download a few MB of buildings the first time.
+- Your browser loads maps, town search, Wikipedia text, weather and radio directly from those services.
 
 Data and licences are listed in [DATA_SOURCES.md](DATA_SOURCES.md).

@@ -1,6 +1,6 @@
 import * as maplibregl from './vendor/maplibre-gl.mjs';
 import * as orbit from './vendor/satellite.es.js';
-import * as earth from './earth.js';
+import { PMTiles, Protocol } from './vendor/pmtiles.mjs';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -24,9 +24,10 @@ const THEMES = {
   Terai: { solid: '#131c16', ink: '#eff6ee', text: '#c2d0c3', muted: '#8a9c8d', accent: '#8fcf7a', void: '#0b120d' },
   Himal: { solid: '#fbfbf9', ink: '#17191d', text: '#3d4148', muted: '#6a6e76', accent: '#c2410c', void: '#dfe4e6', light: true },
 };
-const prefs = { theme: 'Saffron', accent: '', speed: 1, quality: 'balanced', sound: true, terrain: true, buildings: true, names: true, key: '' };
+const prefs = { theme: 'Saffron', accent: '', speed: 1, quality: 'balanced', sound: true, terrain: true, buildings: true, names: true };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem('nepal-live') || '{}')); } catch { /* private window */ }
 if (!THEMES[prefs.theme]) prefs.theme = 'Saffron';
+delete prefs.key; // from an older version
 const keep = () => { try { localStorage.setItem('nepal-live', JSON.stringify(prefs)); } catch { /* private window */ } };
 const theme = () => ({ ...THEMES[prefs.theme], ...(prefs.accent && { accent: prefs.accent }) });
 const bright = (hex) => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000; };
@@ -104,6 +105,23 @@ const LIMIT = [79.9, 26.2, 88.35, 30.6];
 const OUTSIDE = { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[40, 0], [130, 0], [130, 60], [40, 60], [40, 0]], RING] } };
 const within = ['within', { type: 'Polygon', coordinates: [RING.filter((_, i) => i % 6 === 0 || i === RING.length - 1)] }];
 
+// Free 3D sources. Terrain: Copernicus heights from Mapterhorn, or the older AWS tiles if it is down.
+const good = await fetch('https://tiles.mapterhorn.com/5/23/13.webp', { signal: AbortSignal.timeout(4000) }).then((r) => r.ok, () => false);
+const DEM = good ? { type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], tileSize: 512, maxzoom: 12, encoding: 'terrarium', attribution: 'Terrain © Mapterhorn, Copernicus' }
+  : { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 13, encoding: 'terrarium', attribution: 'Terrain: Mapzen, AWS' };
+// Buildings: Overture Maps, which adds footprints found in satellite images. Its releases expire, so ask for the newest.
+const tiles = new Protocol();
+const walls = new Worker('walls.js', { type: 'module' });
+maplibregl.addProtocol('pmtiles', async (q, stop) => {
+  const r = await tiles.tile(q, stop);
+  const t = q.url.match(/buildings\.pmtiles\/14\/(\d+)\/(\d+)$/);
+  if (t && r.data?.byteLength) { const copy = new Uint8Array(r.data).slice().buffer; walls.postMessage({ tile: copy, x: +t[1], y: +t[2] }, [copy]); }
+  return r;
+});
+const OVERTURE = await fetch('https://stac.overturemaps.org/catalog.json', { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).then((d) => d.latest || d.links.find((l) => l.latest).title.split(' ')[0]).then((v) => (/^[\d.-]+$/.test(v) ? `pmtiles://https://tiles.overturemaps.org/${v}/buildings.pmtiles` : null)).catch(() => null);
+const HOUSES = OVERTURE ? { source: 'houses', 'source-layer': 'building' } : { source: 'osm', 'source-layer': 'building' };
+// Few buildings in Nepal have a mapped height, so the rest get 2 to 5 storeys, always the same for the same building.
+const houseHeight = ['coalesce', ['get', 'height'], ['get', 'render_height'], ['*', 3.1, ['coalesce', ['get', 'num_floors'], ['+', 2, ['%', ['to-number', ['id'], 0], 4]]]]];
 const ratio = () => Math.min(devicePixelRatio, { fast: 0.85, balanced: 1.35, sharp: 3 }[prefs.quality] || 1.35);
 const ROADS = ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'track'], true, false];
 // Roads thin out by importance, like a printed map.
@@ -118,8 +136,9 @@ const map = new maplibregl.Map({
     sky: { ...DARK_SKY },
     sources: {
       sat: { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 18, bounds: LIMIT, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' },
-      dem: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 13, encoding: 'terrarium', attribution: 'Terrain: Mapzen, AWS' },
-      shade: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 13, encoding: 'terrarium' },
+      sat19: { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, minzoom: 19, maxzoom: 19, bounds: [85.215, 27.635, 85.5, 27.775] },
+      dem: DEM, shade: DEM,
+      ...(OVERTURE && { houses: { type: 'vector', url: OVERTURE, attribution: 'Buildings © Overture Maps, OpenStreetMap' } }),
       osm: { type: 'vector', url: `${OFM}/planet`, attribution: '© OpenStreetMap contributors, OpenFreeMap' },
       districts: { type: 'geojson', data: 'data/districts.json' },
       nepal: { type: 'geojson', data: NEPAL },
@@ -128,6 +147,7 @@ const map = new maplibregl.Map({
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': VOID } },
       { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-saturation': -0.15, 'raster-fade-duration': 150 } },
+      { id: 'sat19', type: 'raster', source: 'sat19', minzoom: 18.4, paint: { 'raster-fade-duration': 150 } },
       { id: 'land', type: 'fill', source: 'osm', 'source-layer': 'landcover', layout: { visibility: 'none' }, paint: { 'fill-color': '#ccc', 'fill-opacity': 0.8 } },
       { id: 'parks', type: 'fill', source: 'osm', 'source-layer': 'park', layout: { visibility: 'none' }, paint: { 'fill-color': '#8fbf7a', 'fill-opacity': 0.25 } },
       { id: 'urban', type: 'fill', source: 'osm', 'source-layer': 'landuse', layout: { visibility: 'none' }, filter: ['match', ['get', 'class'], ['residential', 'commercial', 'industrial'], true, false], paint: { 'fill-color': '#ddd', 'fill-opacity': 0.6 } },
@@ -136,10 +156,12 @@ const map = new maplibregl.Map({
       { id: 'streams', type: 'line', source: 'osm', 'source-layer': 'waterway', layout: { visibility: 'none' }, paint: { 'line-color': '#2b5474', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 14, 2.4] } },
       { id: 'road-case', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 11, filter: ROADS, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#999', 'line-width': roadWidth(1.6) } },
       { id: 'roads', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 7, filter: ROADS, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#fff', 'line-width': roadWidth(0) } },
+      { id: 'kerb', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 14, filter: ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor'], true, false], layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#9a958b', 'line-width': metres(['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], 13.4, 'secondary', 11.2, 'tertiary', 9.2, 6.9]) } },
       { id: 'asphalt', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 14, filter: ROADS, layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'class'], ['track', 'path'], '#8a7558', '#45484d'], 'line-width': metres(['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], 11, 'secondary', 9, 'tertiary', 7.5, 'track', 3.5, 5.5]) } },
       { id: 'asphalt-line', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 15, filter: ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary'], true, false], layout: { visibility: 'none' }, paint: { 'line-color': '#f2ead8', 'line-width': metres(0.18), 'line-dasharray': [16, 22] } },
       { id: 'district-lines', type: 'line', source: 'districts', minzoom: 7.5, paint: { 'line-color': '#fff', 'line-opacity': ['interpolate', ['linear'], ['zoom'], 7.5, 0, 8.5, 0.3, 12, 0.12], 'line-width': 0.8 } },
-      { id: 'buildings', type: 'fill-extrusion', source: 'osm', 'source-layer': 'building', minzoom: 14, paint: { 'fill-extrusion-color': '#c9c3b6', 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-opacity': 0.75 } },
+      { id: 'buildings', type: 'fill-extrusion', ...HOUSES, minzoom: 14.5, paint: { 'fill-extrusion-color': '#c9c3b6', 'fill-extrusion-height': houseHeight, 'fill-extrusion-opacity': 0.9 } },
+      { id: 'roofs', type: 'fill-extrusion', ...HOUSES, minzoom: 14.5, layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': ['match', ['%', ['to-number', ['id'], 0], 5], 0, '#8f8a82', 1, '#a39c90', 2, '#7f8a8c', 3, '#9b6b55', '#b0a898'], 'fill-extrusion-height': ['+', houseHeight, 0.35], 'fill-extrusion-base': houseHeight, 'fill-extrusion-vertical-gradient': false } },
       { id: 'outside', type: 'fill', source: 'outside', paint: { 'fill-color': VOID, 'fill-antialias': false } },
       { id: 'border-glow', type: 'line', source: 'nepal', maxzoom: 11, layout: { 'line-join': 'round' }, paint: { 'line-color': '#f0a63c', 'line-width': 9, 'line-blur': 9, 'line-opacity': 0.55 } },
       { id: 'border', type: 'line', source: 'nepal', layout: { 'line-join': 'round' }, paint: { 'line-color': '#fff6e6', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 1.8, 9, 3] } },
@@ -182,6 +204,25 @@ function addIcons() {
   }
 }
 
+// Brick, plaster and painted concrete, picked per building. Up close they get windows and doors.
+const COLOURS = ['#b0694a', '#dccbae', '#c99f80', '#e6dfd2', '#9fb4bb', '#d6b07c', '#bfb3a4'];
+const pickOne = (list) => ['match', ['%', ['to-number', ['id'], 0], 7], ...list.slice(0, 6).flatMap((c, i) => [i, c]), list[6]];
+const PAINTS = pickOne(COLOURS); const WALLS = pickOne(COLOURS.map((_, i) => `wall${i}`));
+function addWalls() {
+  COLOURS.forEach((colour, n) => {
+    const size = 256; const c = Object.assign(document.createElement('canvas'), { width: size, height: size }); const g = c.getContext('2d');
+    g.fillStyle = colour; g.fillRect(0, 0, size, size);
+    if (n === 0 || n === 2) { g.fillStyle = 'rgba(60,25,12,.2)'; for (let y = 0; y < size; y += 16) { g.fillRect(0, y, size, 2); for (let x = (y / 16) % 2 ? 0 : 16; x < size; x += 32) g.fillRect(x, y, 2, 16); } }
+    g.fillStyle = 'rgba(0,0,0,.13)'; g.fillRect(0, size - 16, size, 16); g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(0, size - 19, size, 3);
+    const wood = n % 2 ? '#5a3a24' : '#f1ece0';
+    const w = 92; const x = (size - w) / 2; g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(x - 6, 62, w + 18, 120);
+    g.fillStyle = wood; g.fillRect(x - 9, 54, w + 18, 124); g.fillRect(x - 15, 178, w + 30, 9);
+    const sky = g.createLinearGradient(0, 62, 0, 170); sky.addColorStop(0, '#5d7f93'); sky.addColorStop(1, '#20303b'); g.fillStyle = sky; g.fillRect(x, 63, w, 106);
+    g.fillStyle = wood; g.fillRect(size / 2 - 3, 63, 6, 106); g.fillRect(x, 98, w, 5);
+    map.addImage(`wall${n}`, g.getImageData(0, 0, size, size), { pixelRatio: 1 });
+  });
+}
+
 const fc = (features) => ({ type: 'FeatureCollection', features });
 const point = (x, properties) => ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: [x.lon, x.lat] } });
 const visible = (kind) => S.data[kind].filter((x) => !LAYERS[kind].dated || (S.day === 14 && kind === 'quakes') || inDay(x.time)); // quakes are rare, so show 90 days of them
@@ -197,7 +238,7 @@ function features(kind) {
 const draw = (kind) => map.getSource(kind)?.setData(features(kind));
 
 function addLayers() {
-  addIcons();
+  addIcons(); addWalls();
   // District fills for the Districts view, hidden until chosen.
   map.addLayer({ id: 'district-fill', type: 'fill', source: 'districts', layout: { visibility: 'none' }, paint: { 'fill-color': ['case', ['boolean', ['feature-state', 'hover'], false], 'rgba(240,166,60,.28)', ['boolean', ['feature-state', 'pick'], false], 'rgba(240,166,60,.4)', 'rgba(240,166,60,.05)'], 'fill-outline-color': 'rgba(240,166,60,.5)' } });
   map.addLayer({ id: 'district-label', type: 'symbol', source: 'districts', layout: { visibility: 'none', ...text(['get', 'name'], ['interpolate', ['linear'], ['zoom'], 6, 9, 9, 14], { 'text-allow-overlap': false }) }, paint: halo });
@@ -726,12 +767,9 @@ const TYPES = {
   terrain: { name: 'Terrain', look: LIGHT, land: true, roads: true, relief: 0.62, swatch: 'linear-gradient(150deg,#8fa886 0 18%,#dfe9d6 18% 36%,#9db08f 36% 52%,#fff 52% 66%,#b4c3a6 66%)' },
   dark: { name: 'Dark', look: NIGHT, land: true, roads: true, relief: 0.5, swatch: 'linear-gradient(125deg,#1d2924 0 36%,#7c6a45 36% 40%,#1b1f25 40% 70%,#16364d 70%)' },
   districts: { name: 'Districts', image: 'sat', faded: true, districts: true, swatch: 'conic-gradient(from 40deg,#5a4a2c 0 22%,#38485a 0 47%,#4a5a3c 0 72%,#5a3c48 0)' },
-  gsat: { name: 'Google Satellite', image: 'google', google: 'satellite', key: true, swatch: 'linear-gradient(140deg,#2f4a32,#7d7a58 60%,#d8dcdc)' },
-  gmap: { name: 'Google Map', image: 'google', google: 'roadmap', key: true, light: true, swatch: 'linear-gradient(125deg,#d4ecd0 0 40%,#fff 40% 55%,#a5d8ee 55%)' },
-  earth: { name: 'Google 3D', key: true, swatch: 'radial-gradient(circle at 50% 60%,#4d7f9c 0 38%,#12202c 40%)' },
 };
 function drawTypes() {
-  $('base').replaceChildren(...Object.entries(TYPES).filter(([, t]) => !t.key || prefs.key).map(([id, t]) => {
+  $('base').replaceChildren(...Object.entries(TYPES).map(([id, t]) => {
     const b = btn('', () => setBase(id));
     const i = el('i');
     i.style.backgroundImage = t.tile ? `url(${t.tile})` : t.swatch;
@@ -740,30 +778,17 @@ function drawTypes() {
     return b;
   }));
 }
-let choice = 0;
-async function setBase(id) {
-  const mine = ++choice;
-  let t = TYPES[id];
-  if (!t || (t.key && !prefs.key)) { id = 'sat'; t = TYPES.sat; }
-  if (id === 'earth') return openEarth(() => mine === choice && !sim?.active);
-  earth.close();
-  if (t.google) {
-    try {
-      const url = await earth.tiles(prefs.key, t.google);
-      if (map.getLayer('google')) map.removeLayer('google');
-      if (map.getSource('google')) map.removeSource('google');
-      map.addSource('google', { type: 'raster', tiles: [url], tileSize: 256, maxzoom: 20, bounds: LIMIT, attribution: 'Map data © Google' });
-      map.addLayer({ id: 'google', type: 'raster', source: 'google' }, 'land');
-    } catch (e) { toast(`Google Maps: ${e.message}`); id = 'sat'; t = TYPES.sat; }
-  }
+function setBase(id) {
+  if (!TYPES[id]) id = 'sat';
+  const t = TYPES[id];
   S.base = id;
   const show = (on, ...ids) => ids.forEach((l) => map.getLayer(l) && map.setLayoutProperty(l, 'visibility', vis(on)));
   const paint = (l, k, v) => map.setPaintProperty(l, k, v);
-  show(t.image === 'sat', 'sat'); show(t.image === 'google', 'google');
+  show(t.image === 'sat', 'sat', 'sat19');
   paint('sat', 'raster-saturation', t.faded ? -0.7 : 0); paint('sat', 'raster-brightness-max', t.faded ? 0.62 : 1);
   show(!!t.land, 'land', 'parks', 'urban', 'water', 'streams'); show(!!t.relief, 'hills');
   show(!!t.roads, 'road-case', 'roads'); show(!!t.roads && prefs.names, 'road-names', 'poi');
-  show(!!t.districts, 'district-fill', 'district-label'); show(prefs.names && !t.districts && !t.google, 'towns');
+  show(!!t.districts, 'district-fill', 'district-label'); show(prefs.names && !t.districts, 'towns');
   const p = t.look || { ...NIGHT, case: 'rgba(20,18,14,.55)', low: 'rgba(255,255,255,.62)', mid: 'rgba(255,240,200,.85)', big: '#ffcf70' };
   if (t.look) {
     paint('bg', 'background-color', p.bg);
@@ -773,7 +798,7 @@ async function setBase(id) {
   } else paint('bg', 'background-color', VOID);
   paint('road-case', 'line-color', p.case);
   paint('roads', 'line-color', ['match', ['get', 'class'], ['motorway', 'trunk'], p.big, ['primary', 'secondary'], p.mid, p.low]);
-  const light = !!t.light || t.look === LIGHT;
+  const light = t.look === LIGHT;
   const ink = light ? { c: LIGHT.label, h: LIGHT.halo } : { c: '#f6f3ec', h: 'rgba(8,10,13,.85)' };
   for (const l of ['towns', 'road-names', 'poi', ...Object.keys(LAYERS).filter((k) => LAYERS[k].icon)]) if (map.getLayer(l)) { paint(l, 'text-color', ink.c); paint(l, 'text-halo-color', ink.h); }
   paint('border', 'line-color', light ? '#4a3b22' : '#fff6e6');
@@ -782,17 +807,6 @@ async function setBase(id) {
   drawTypes(); saveHash();
 }
 function setTerrain() { map.setTerrain(prefs.terrain ? { source: 'dem', exaggeration: 1 } : null); }
-async function openEarth(wanted) {
-  const c = map.getCenter();
-  toast('Loading Google 3D');
-  try {
-    const opened = await earth.open($('earth'), prefs.key, { lat: c.lat, lon: c.lng, alt: map.queryTerrainElevation(c) || 0, range: Math.min(80000, 3.2e7 / 2 ** map.getZoom()), tilt: Math.max(45, map.getPitch()), heading: map.getBearing() }, wanted);
-    if (!opened) return;
-    S.base = 'earth'; drawTypes(); toast('Google 3D. Pick another map type to go back.');
-  } catch (e) { toast(e.message); setBase('sat'); }
-}
-addEventListener('google-key-refused', () => { toast('Google refused this key. Check Maps JavaScript API and billing.'); setBase('sat'); });
-
 // ---------- themes
 function applyTheme() {
   const t = theme(); const root = document.documentElement; VOID = t.void;
@@ -890,7 +904,7 @@ let hashTimer;
 function saveHash() {
   clearTimeout(hashTimer);
   hashTimer = setTimeout(() => {
-    if (riding() || sim?.active || S.base === 'earth') return;
+    if (riding() || sim?.active) return;
     const c = map.getCenter();
     const h = new URLSearchParams({ v: [c.lat.toFixed(5), c.lng.toFixed(5), map.getZoom().toFixed(2), Math.round(map.getPitch()), Math.round(map.getBearing())].join(), m: S.mode, b: S.base, l: Object.keys(S.on).filter((k) => S.on[k]).join('.') });
     if (S.sel) h.set('s', `${S.sel.kind}:${S.sel.id}`);
@@ -962,7 +976,7 @@ async function getSim() {
   if (sim) return sim;
   const { createSim, VEHICLES, STARTS } = await import('./sim.js');
   let hash0 = 0;
-  sim = createSim({ map, canvas: $('scene'), inNepal, toast, earth, soundOn: () => prefs.sound, place: (p) => districtAt(p) || '',
+  sim = createSim({ map, canvas: $('scene'), inNepal, toast, walls: OVERTURE && walls, soundOn: () => prefs.sound, place: (p) => districtAt(p) || '',
     hud: (v) => {
       $('g-speed').textContent = num(Math.abs(v.speed) * 3.6); $('g-height').textContent = num(v.height); $('g-alt').textContent = num(v.alt);
       $('g-height-box').hidden = !v.spec.air; $('g-place').textContent = v.place; $('g-power').firstElementChild.style.transform = `scaleX(${v.power})`;
@@ -970,8 +984,8 @@ async function getSim() {
     },
     onExit: () => {
       document.body.classList.remove('game'); for (const id of ['cockpit', 'cockpit-top', 'pads']) $(id).hidden = true;
-      map.setSky(VOID_SKY()); for (const l of ['asphalt', 'asphalt-line']) map.setLayoutProperty(l, 'visibility', 'none');
-      for (const k in LAYERS) toggle(k, S.on[k]); setBase(S.base); map.setPaintProperty('buildings', 'fill-extrusion-opacity', 0.75); map.setPixelRatio(ratio()); document.activeElement?.blur(); clearTimeout(hash0);
+      map.setSky(VOID_SKY()); for (const l of ['kerb', 'asphalt', 'asphalt-line', 'roofs']) map.setLayoutProperty(l, 'visibility', 'none'); map.setPaintProperty('buildings', 'fill-extrusion-pattern', undefined);
+      for (const k in LAYERS) toggle(k, S.on[k]); setBase(S.base); map.setPaintProperty('buildings', 'fill-extrusion-opacity', 0.9); map.setPixelRatio(ratio()); document.activeElement?.blur(); clearTimeout(hash0);
     } });
   sim.VEHICLES = VEHICLES; sim.STARTS = STARTS;
   return sim;
@@ -982,12 +996,12 @@ async function startSim(kind, at, course) {
   document.body.classList.add('game'); for (const id of ['cockpit', 'cockpit-top', 'pads']) $(id).hidden = false;
   if (!prefs.terrain) { prefs.terrain = true; $('terrain').checked = true; setTerrain(); }
   map.setSky(DAY_SKY); map.setPaintProperty('buildings', 'fill-extrusion-opacity', 1);
-  // Brick, plaster and painted concrete, picked per building.
-  map.setPaintProperty('buildings', 'fill-extrusion-color', ['match', ['%', ['to-number', ['id'], 0], 7], 0, '#b9785a', 1, '#d9c7a8', 2, '#c9a58a', 3, '#e4ddd0', 4, '#a9b8bd', 5, '#d8b98a', '#c4b8aa']); map.setLayoutProperty('buildings', 'visibility', 'visible');
-  if (!air) { for (const l of ['asphalt', 'asphalt-line']) map.setLayoutProperty(l, 'visibility', 'visible'); for (const l of ['road-case', 'roads', 'road-names']) map.setLayoutProperty(l, 'visibility', 'none'); }
-  for (const k in LAYERS) for (const id of [k, ...(EXTRA[k] || [])]) if (map.getLayer(id) && (k !== 'spots' || !air)) map.setLayoutProperty(id, 'visibility', 'none');
+  const close = g.VEHICLES[kind].close;
+  if (close) map.setPaintProperty('buildings', 'fill-extrusion-pattern', WALLS); else map.setPaintProperty('buildings', 'fill-extrusion-color', PAINTS);
+  if (close) { for (const l of ['kerb', 'asphalt', 'asphalt-line', 'roofs']) map.setLayoutProperty(l, 'visibility', 'visible'); for (const l of ['road-case', 'roads', 'road-names', 'towns', 'poi']) map.setLayoutProperty(l, 'visibility', 'none'); }
+  for (const k in LAYERS) for (const id of [k, ...(EXTRA[k] || [])]) if (map.getLayer(id) && (k !== 'spots' || close)) map.setLayoutProperty(id, 'visibility', 'none');
   $('cockpit-keys').replaceChildren(...g.keys(kind).concat([['C', 'camera'], ['P', 'pause']]).flatMap(([k, t]) => [el('b', '', k), ` ${t}`]));
-  const [, up, low] = $('buttons').children; up.hidden = !air; up.textContent = kind === 'heli' ? 'Climb' : 'Power +'; low.textContent = !air ? 'Brake' : kind === 'heli' ? 'Descend' : 'Power -';
+  const [, up, low] = $('buttons').children; up.hidden = !air; const hovers = g.VEHICLES[kind].hover; up.textContent = hovers ? 'Climb' : 'Power +'; low.textContent = !air ? 'Brake' : hovers ? 'Descend' : 'Power -';
   document.activeElement?.blur();
   g.start(kind, at, course);
 }
@@ -1001,7 +1015,28 @@ async function chooser(air) {
   const best = localStorage.getItem('nepal-live-everest');
   const race = air && line('Everest run: 7 rings from Lukla to the summit', best ? `Best ${(+best).toFixed(0)} s` : 'Race', () => startSim(kind, null, true));
   if (race) { const h = el('h2', '', 'Challenge'); places.append(h, race); }
-  S.sel = null; mark(); panel('', air ? 'Fly over Nepal' : 'Ride through Nepal', pick, places);
+  // Any town: our own places first, then the OpenStreetMap search service.
+  const find = Object.assign(el('input', 'field'), { type: 'search', placeholder: 'Your town or village' }); find.setAttribute('aria-label', 'Your town or village');
+  const found = el('div', 'list'); let wait = 0; let ask = 0;
+  const go = (name, sub, p) => line(name, sub, () => startSim(kind, [p.lon, p.lat, 0]));
+  find.oninput = () => {
+    clearTimeout(wait); const q = find.value.trim(); const mine = ++ask;
+    if (q.length < 2) return found.replaceChildren();
+    const own = [...S.data.places, ...SPOTS].filter((x) => x.name.toLowerCase().includes(q.toLowerCase())).slice(0, 4);
+    found.replaceChildren(...own.map((x) => go(x.name, x.district || districtAt(x), x)));
+    wait = setTimeout(async () => {
+      try {
+        const d = await (await fetch(`https://photon.komoot.io/api/?limit=8&lang=en&bbox=${[...BOX[0], ...BOX[1]]}&q=${encodeURIComponent(q)}`)).json();
+        if (mine !== ask) return;
+        const more = d.features.map((f) => ({ name: f.properties.name, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] })).filter((x) => x.name && inNepal(x) && !own.some((o) => km(o, x) < (o.name === x.name ? 12 : 1)));
+        found.append(...more.map((x) => go(x.name, districtAt(x), x)));
+        if (!found.children.length) found.append(el('p', 'note', 'Nothing found. Move the map to your town and start from there.'));
+      } catch { if (mine === ask && !own.length) found.append(el('p', 'note', 'Search is not answering. Move the map to your town and start from there.')); }
+    }, 450);
+  };
+  const me = btn('Start where I am', () => navigator.geolocation?.getCurrentPosition(({ coords: c }) => { const p = { lon: c.longitude, lat: c.latitude }; if (inNepal(p)) startSim(kind, [p.lon, p.lat, 0]); else toast('You seem to be outside Nepal. Search for a town instead.'); }, () => toast('Your location is not available. Search for a town instead.')));
+  me.style.border = '1px solid var(--line)';
+  S.sel = null; mark(); panel('', air ? 'Fly over Nepal' : 'Ride through Nepal', pick, el('h2', '', 'Your town'), find, found, me, places);
 }
 $('fly').onclick = () => chooser(true);
 $('ride').onclick = () => chooser(false);
@@ -1022,14 +1057,10 @@ function settings() {
   const speed = Object.assign(el('input'), { type: 'range', min: 0.4, max: 2.5, step: 0.1, value: prefs.speed, oninput() { prefs.speed = +this.value; keep(); map.scrollZoom.setWheelZoomRate(prefs.speed / 260); } });
   const quality = el('select'); quality.append(new Option('Fast', 'fast'), new Option('Balanced', 'balanced'), new Option('Sharp', 'sharp')); quality.value = prefs.quality; quality.onchange = () => { prefs.quality = quality.value; keep(); map.setPixelRatio(ratio()); };
   const sound = Object.assign(el('input'), { type: 'checkbox', checked: prefs.sound, onchange() { prefs.sound = this.checked; keep(); } }); sound.setAttribute('role', 'switch');
-  const key = Object.assign(el('input', 'field'), { type: 'password', placeholder: 'Google Maps API key', value: prefs.key, autocomplete: 'off', spellcheck: false }); key.setAttribute('aria-label', 'Google Maps API key');
-  const acts = el('div', 'acts');
-  acts.append(btn('Save key', () => { prefs.key = key.value.trim(); keep(); drawTypes(); toast(prefs.key ? 'Saved in this browser. New map types are ready.' : 'Key removed'); openLayers(innerWidth > 800); if (!prefs.key && TYPES[S.base]?.key) setBase('sat'); }, 'main'), btn('Remove', () => { key.value = ''; acts.firstElementChild.click(); }));
   const keys = el('dl', 'keys');
   for (const [k, t] of [['W A S D', 'Move'], ['Q  E', 'Turn'], ['R  F', 'Tilt'], ['Z  X', 'Zoom out, in'], ['Shift', 'Faster'], ['Right or middle drag', 'Turn and tilt'], ['T', '2D or 3D'], ['0', 'All of Nepal'], ['1 to 5', 'Camera effects'], ['M', 'Measure'], ['/', 'Search'], ['Esc', 'Close']]) keys.append(el('dt', '', k), el('dd', '', t));
   drawThemes(); S.sel = null; mark();
   panel('', 'Settings', el('h2', '', 'Colours'), themes, row('Accent colour', color), el('h2', '', 'Controls'), row('Movement speed', speed), row('Picture quality', quality), row('Engine sounds', sound),
-    el('h2', '', 'Google 3D Earth (optional)'), el('p', 'note', 'Adds Google Satellite, Google Map and photorealistic 3D. You need your own key with Maps JavaScript API, Map Tiles API and billing turned on. Google may charge you for use. The key stays in this browser; limit it to this website in Google Cloud.'), key, acts,
     el('h2', '', 'Keyboard and mouse'), keys);
 }
 $('settings').onclick = settings;
@@ -1097,9 +1128,9 @@ map.once('style.load', () => {
   const mode = hash.get('m');
   setMode([...$('modes').children].some((b) => b.dataset.mode === mode) ? mode : 'normal');
   applyTheme(); setTerrain(); switches.buildings();
-  setBase(TYPES[hash.get('b')] && hash.get('b') !== 'earth' ? hash.get('b') : 'sat');
+  setBase(hash.get('b'));
   if (hash.has('l')) { const l = hash.get('l').split('.'); for (const k in LAYERS) toggle(k, l.includes(k)); }
-  drawPanel(); hud();
+  drawPanel(); hud(); map.setLight({ anchor: 'map', position: [1.4, 215, 42], color: '#fff4e2', intensity: 0.42 }); $('tilt').textContent = flat() ? '3D' : '2D';
   if (!hash.has('v')) goHome(0);
   const want = (hash.get('s') || '').split(':');
   for (const k in LAYERS) if (LAYERS[k].every) load(k).then(() => k === want[0] && find(k, want[1]) && select(k, want[1]));

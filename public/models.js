@@ -117,4 +117,19 @@ function bullet() {
   return { group: g, tick(dt, v) { for (const w of wheels) w.rotation.x -= (dt * v.speed) / 0.33; front.rotation.z = -v.steer * 0.32 * Math.max(0.15, 1 - v.speed / 25); } };
 }
 
-export const MODELS = { jet, otter, heli, bullet };
+function drone() {
+  const g = new T.Group(); const shell = mat(0xe9e7e2, 70); const dark = mat(DARK, 60); const spin = [];
+  add(g, ball(0.1), shell, 0, 0, 0).scale.set(0.85, 1.7, 0.55);
+  add(g, box(0.09, 0.14, 0.03), dark, 0, -0.04, 0.055);
+  add(g, ball(0.045), dark, 0, 0.16, -0.045); add(g, rod(0.022, 0.03), mat(0x33465a, 160), 0, 0.2, -0.045);
+  for (const [x, y] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    bar(g, [x * 0.05, y * 0.08, 0.01], [x * 0.21, y * 0.2, 0.04], 0.013, shell);
+    add(g, rod(0.022, 0.05), dark, x * 0.21, y * 0.2, 0.05, Math.PI / 2);
+    const p = new T.Group(); p.position.set(x * 0.21, y * 0.2, 0.085); add(p, box(0.24, 0.016, 0.004), dark); add(p, new T.CylinderGeometry(0.125, 0.125, 0.002, 24), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false }), 0, 0, 0, Math.PI / 2); g.add(p); spin.push([p, x * y]);
+    bar(g, [x * 0.19, y * 0.18, 0.03], [x * 0.2, y * 0.19, -0.08], 0.007, dark);
+    add(g, ball(0.012), mat(0, 1, { emissive: y > 0 ? 0xff2a1a : 0x28e05a }), x * 0.21, y * 0.225, 0.03);
+  }
+  return { group: g, tick(dt) { for (const [p, d] of spin) p.rotation.z += dt * 55 * d; } };
+}
+
+export const MODELS = { drone, jet, otter, heli, bullet };
