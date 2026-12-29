@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { feeds, flight } from './api.mjs';
+import { feeds, flight, route } from './api.mjs';
 import { cameras, playlist, rewrite, segment, still } from './cameras.mjs';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
@@ -24,6 +24,7 @@ async function api(url, res) {
   if (feeds[name]) return json(res, await feeds[name]());
   if (name === 'cameras') return json(res, await cameras());
   if (name === 'flight') return json(res, await flight(url.searchParams.get('hex') || '', url.searchParams.get('call') || ''));
+  if (name === 'route') return json(res, await route(url.searchParams.get('pts') || ''));
   if (name === 'watch') {
     const text = await playlist(id);
     res.writeHead(200, { 'content-type': HLS, 'cache-control': 'no-store' });

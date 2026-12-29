@@ -8,6 +8,7 @@ All feeds are public and keyless. The local server proxies them so the browser s
 - **Rivers, air quality, incidents** — BIPAD Portal (bipadportal.gov.np), Government of Nepal / DHM.
 - **Satellites** — SatNOGS DB TLEs, propagated with SGP4 in the browser.
 - **Base map** — Esri World Imagery, OpenFreeMap vector tiles (OpenStreetMap), Mapzen/AWS terrain tiles.
+- **Road routing** — OSRM demo server (router.project-osrm.org), OpenStreetMap roads.
 - **Cameras** — public YouTube live streams, listed in `cameras.json`.
 
 Boundary and district outlines derive from the open nepal-geojson dataset, simplified.

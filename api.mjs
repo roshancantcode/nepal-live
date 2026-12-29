@@ -94,6 +94,19 @@ export const feeds = {
   }),
 };
 
+const NP = [79.9, 26.2, 88.4, 30.6];
+const inBox = (lon, lat) => lon >= NP[0] && lon <= NP[2] && lat >= NP[1] && lat <= NP[3];
+// Road route between points, through the free OSRM demo server.
+export async function route(coords) {
+  const pts = coords.split(';').map((p) => p.split(',').map(Number));
+  if (pts.length < 2 || pts.length > 25 || !pts.every(([lon, lat]) => Number.isFinite(lon) && inBox(lon, lat))) throw new Error('Points must be inside Nepal');
+  const path = pts.map((p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(';');
+  const d = await get(`https://router.project-osrm.org/route/v1/driving/${path}?overview=full&geometries=geojson&annotations=false`);
+  if (d.code !== 'Ok' || !d.routes?.length) throw new Error('No road route found');
+  const r = d.routes[0];
+  return { distance: r.distance, duration: r.duration, line: r.geometry.coordinates, legs: r.legs.map((l) => ({ distance: l.distance, duration: l.duration })) };
+}
+
 // Route and aircraft details for one flight, looked up only when it is opened.
 export function flight(hex, call) {
   if (!/^[0-9a-f]{6}$/i.test(hex)) throw new Error('Bad aircraft id');

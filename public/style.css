@@ -133,3 +133,11 @@ body[data-mode=normal] #hud { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (min-width: 801px) { body:has(#card:not([hidden])) #bar { right: 372px; } }
+
+.seg.wrap { flex-wrap: wrap; }
+.seg.wrap button { flex: 1 1 44%; }
+#measure[aria-pressed=true] { background: var(--accent); color: #17130b; }
+#measure-tip { position: fixed; z-index: 4; left: 50%; bottom: 96px; transform: translateX(-50%); padding: 6px 12px; border-radius: 8px; background: var(--solid); border: 1px solid var(--line); color: var(--ink); pointer-events: none; }
+#measure-tip b { color: var(--accent); }
+#measure-tip .road { color: #7fe3ff; }
+#district-card dl { grid-template-columns: 1fr auto; }

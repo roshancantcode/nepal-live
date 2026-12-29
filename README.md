@@ -28,6 +28,9 @@ Only data inside Nepal's borders is shown (satellites pass over, so they are kep
 - **Click-to-track** any aircraft or satellite: the camera locks on and draws its trail.
 - **Ride along / Cockpit**: fly behind a plane over the real landscape, with its route and operator.
 - **Live camera playback** inside the app: click a camera to watch its stream, no YouTube redirect.
+- **Map views**: Satellite, Dark, Flat (no terrain, straight-down), and a Districts view that outlines all 77 districts.
+- **Districts**: click or search any district to zoom to it and see its live cameras, incidents and stations.
+- **Measure**: click points to get straight-line distance and the real driving distance and time by road.
 - **View modes**: Normal, CRT, Night vision, Thermal, Noir.
 - **Replay** the last 14 days of incidents and quakes on a timeline.
 - **Search** places, flights, cameras, districts or coordinates.
@@ -66,6 +69,11 @@ public/app.js     the whole map and interface
 public/data/      Nepal outline, districts, peaks and airports
 ```
 
+## On traffic
+
+There is no free live traffic feed for Nepal (Google and TomTom need paid keys, OpenStreetMap carries none),
+so Nepal Live shows the road network and real driving distances, but not live congestion.
+
 ## About the cameras
 
 Every camera here is a stream whose owner **chose** to make public. This project does **not**
@@ -74,7 +82,7 @@ index unsecured private CCTV. Please keep it that way.
 ## Credits
 
 Map imagery © Esri and OpenStreetMap contributors. Terrain by Mapzen / AWS. Flight data from
-adsb.lol. Hazard, river and air data from Nepal's BIPAD Portal. Earthquakes from USGS.
+adsb.lol. Road routing from the OSRM demo server. Hazard, river and air data from Nepal's BIPAD Portal. Earthquakes from USGS.
 Cameras by their respective streamers, mostly the Webcam Nepal network.
 
 Not affiliated with any of these. For personal, non-commercial use.

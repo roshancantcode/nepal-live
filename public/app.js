@@ -150,8 +150,14 @@ const draw = (kind) => map.getSource(kind)?.setData(features(kind));
 
 function addLayers() {
   addIcons();
+  // District fills for the Districts view, hidden until chosen.
+  map.addLayer({ id: 'district-fill', type: 'fill', source: 'districts', layout: { visibility: 'none' }, paint: { 'fill-color': ['case', ['boolean', ['feature-state', 'hover'], false], 'rgba(240,166,60,.28)', ['boolean', ['feature-state', 'pick'], false], 'rgba(240,166,60,.4)', 'rgba(240,166,60,.05)'], 'fill-outline-color': 'rgba(240,166,60,.5)' } });
+  map.addLayer({ id: 'district-label', type: 'symbol', source: 'districts', layout: { visibility: 'none', ...text(['get', 'name'], ['interpolate', ['linear'], ['zoom'], 6, 9, 9, 14], { 'text-allow-overlap': false }) }, paint: halo });
   map.addSource('trail', { type: 'geojson', data: fc([]) });
   map.addLayer({ id: 'trail', type: 'line', source: 'trail', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 2.5, 'line-opacity': ['get', 'opacity'] } });
+  map.addSource('measure', { type: 'geojson', data: fc([]) });
+  map.addLayer({ id: 'measure-line', type: 'line', source: 'measure', filter: ['==', '$type', 'LineString'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['case', ['get', 'road'], '#7fe3ff', '#f0a63c'], 'line-width': 3, 'line-dasharray': ['case', ['get', 'road'], ['literal', [1, 0]], ['literal', [2, 1.5]]] } });
+  map.addLayer({ id: 'measure-dot', type: 'circle', source: 'measure', filter: ['==', '$type', 'Point'], paint: { 'circle-radius': 5, 'circle-color': '#17130b', 'circle-stroke-color': '#f0a63c', 'circle-stroke-width': 2 } });
   map.addSource('selected', { type: 'geojson', data: fc([]) });
   map.addLayer({ id: 'selected', type: 'circle', source: 'selected', paint: { 'circle-radius': 19, 'circle-color': 'rgba(240,166,60,.12)', 'circle-stroke-color': '#f0a63c', 'circle-stroke-width': 1.6 } });
   for (const kind of ['rivers', 'incidents', 'quakes', 'air', 'places', 'satellites', 'cameras', 'planes']) {
@@ -291,7 +297,7 @@ function closeCard() {
   $('card').querySelector('video')?.pause();
   $('card').hidden = true;
 }
-function clear() { stopFollow(); closeCard(); S.sel = null; mark(); saveHash(); }
+function clear() { stopFollow(); closeCard(); if (pickedDistrict != null) { map.setFeatureState({ source: 'districts', id: pickedDistrict }, { pick: false }); pickedDistrict = null; } S.sel = null; mark(); saveHash(); }
 
 function select(kind, id, fly) {
   const x = find(kind, id);
@@ -502,11 +508,16 @@ function drawBoxes() {
 // ---------- districts and HUD
 let districts = [];
 fetch('data/districts.json').then((r) => r.json()).then((d) => {
-  districts = d.features.map((f) => {
-    const all = f.geometry.coordinates.flat(2);
-    const xs = all.map((c) => c[0]); const ys = all.map((c) => c[1]);
-    const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
-    return { name: f.properties.name, box, polys: f.geometry.coordinates, lon: (box[0] + box[2]) / 2, lat: (box[1] + box[3]) / 2 };
+  // Give each district a stable id so feature-state (hover, pick) works.
+  map.getSource('districts')?.setData({ type: 'FeatureCollection', features: d.features.map((f, i) => ({ ...f, id: i })) });
+  districts = d.features.map((f, fid) => {
+    // Normalise Polygon and MultiPolygon to one shape: an array of polygons.
+    const polys = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
+    const pts = polys.flat(2);
+    let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+    for (const [x, y] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const box = [x0, y0, x1, y1];
+    return { fid, name: f.properties.name, hq: f.properties.hq, province: f.properties.province, box, polys, lon: (x0 + x1) / 2, lat: (y0 + y1) / 2 };
   });
 });
 const districtAt = ({ lon, lat }) => districts.find((d) => lon >= d.box[0] && lon <= d.box[2] && lat >= d.box[1] && lat <= d.box[3] && d.polys.some((p) => inRing(lon, lat, p[0])))?.name;
@@ -526,7 +537,7 @@ function search(q) {
   else {
     const score = (t) => { const i = t.toLowerCase().indexOf(q); return i < 0 ? 99 : i === 0 || t[i - 1] === ' ' ? 0 : 1; };
     hits = ['cameras', 'planes', 'places', 'satellites', 'rivers', 'air'].flatMap((kind) => S.data[kind].map((x) => ({ text: LAYERS[kind].title(x), kind: LAYERS[kind].name, s: Math.min(score(LAYERS[kind].title(x)), score(x.place || x.reg || '')), go: () => select(kind, x.id, true) })))
-      .concat(districts.map((d) => ({ text: d.name, kind: 'District', s: score(d.name), go: () => map.fitBounds([[d.box[0], d.box[1]], [d.box[2], d.box[3]]], { padding: 60, pitch: 45 }) })))
+      .concat(districts.map((d) => ({ text: d.name, kind: 'District', s: score(d.name), go: () => focusDistrict(d.name) })))
       .filter((h) => h.s < 99).sort((a, b) => a.s - b.s || a.text.length - b.text.length).slice(0, 9);
     if (!hits.length) hits = [{ text: 'Nothing found', kind: '', go() {} }];
   }
@@ -581,6 +592,46 @@ function tour(i = 0) {
   $('tour').setAttribute('aria-pressed', true);
 }
 
+// ---------- measure
+let measuring = false;
+let measurePts = [];
+let roadReq = 0;
+function setMeasure(on) {
+  measuring = on;
+  $('measure').setAttribute('aria-pressed', on);
+  map.getCanvas().style.cursor = on ? 'crosshair' : '';
+  if (!on) { measurePts = []; map.getSource('measure')?.setData(fc([])); $('measure-tip').hidden = true; }
+  else { $('measure-tip').hidden = false; $('measure-tip').innerHTML = 'Click points on the map. Double-click to finish.'; }
+}
+function straightKm(pts) { let d = 0; for (let i = 1; i < pts.length; i++) d += km({ lon: pts[i - 1][0], lat: pts[i - 1][1] }, { lon: pts[i][0], lat: pts[i][1] }); return d; }
+function drawMeasure(road) {
+  const feats = measurePts.map((p, i) => point({ lon: p[0], lat: p[1] }, { n: i }));
+  if (measurePts.length > 1) feats.push({ type: 'Feature', properties: { road: false }, geometry: { type: 'LineString', coordinates: measurePts } });
+  if (road) feats.push({ type: 'Feature', properties: { road: true }, geometry: { type: 'LineString', coordinates: road } });
+  map.getSource('measure').setData(fc(feats));
+}
+async function addMeasurePoint(lng, lat) {
+  measurePts.push([lng, lat]);
+  drawMeasure();
+  const straight = straightKm(measurePts);
+  const tip = $('measure-tip');
+  tip.innerHTML = `Straight line <b>${straight.toFixed(1)} km</b>`;
+  if (measurePts.length < 2) { tip.innerHTML = 'Click the next point'; return; }
+  const my = ++roadReq;
+  tip.innerHTML += ' &middot; <span class="road">road ...</span>';
+  try {
+    const q = measurePts.map((p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(';');
+    const d = await (await fetch(`/api/route?pts=${q}`)).json();
+    if (my !== roadReq) return;
+    if (d.error) throw new Error(d.error);
+    drawMeasure(d.line);
+    const mins = Math.round(d.duration / 60);
+    tip.innerHTML = `Straight <b>${straight.toFixed(1)} km</b> &middot; <span class="road">by road ${(d.distance / 1000).toFixed(1)} km, ${mins < 60 ? mins + ' min' : Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min'}</span>`;
+  } catch (e) {
+    if (my === roadReq) tip.innerHTML = `Straight line <b>${straight.toFixed(1)} km</b> &middot; <span class="road">no road route</span>`;
+  }
+}
+
 // ---------- controls
 let toastTimer;
 function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3500); }
@@ -588,11 +639,49 @@ function setMode(m) { S.mode = m; document.body.dataset.mode = m; for (const b o
 function setBase(b) {
   S.base = b;
   for (const x of $('base').children) x.setAttribute('aria-pressed', x.dataset.base === b);
-  map.setLayoutProperty('sat', 'visibility', b === 'sat' ? 'visible' : 'none');
-  for (const id of ['hills', 'water', 'streams']) map.setLayoutProperty(id, 'visibility', b === 'dark' ? 'visible' : 'none');
+  const imagery = b === 'sat' || b === 'districts';
+  map.setLayoutProperty('sat', 'visibility', imagery ? 'visible' : 'none');
+  if (imagery) map.setPaintProperty('sat', 'raster-saturation', b === 'districts' ? -0.75 : -0.15);
+  for (const id of ['hills', 'water', 'streams']) map.setLayoutProperty(id, 'visibility', b === 'dark' || b === 'flat' ? 'visible' : 'none');
+  for (const id of ['district-fill', 'district-label']) map.setLayoutProperty(id, 'visibility', b === 'districts' ? 'visible' : 'none');
+  // Flat view drops the terrain and tilt for a clean straight-down map.
+  map.setTerrain(b === 'flat' ? null : { source: 'dem', exaggeration: 1 });
+  if (b === 'flat' && !flat()) map.easeTo({ pitch: 0, bearing: 0, duration: 600 });
   saveHash();
 }
 const flat = () => map.getPitch() < 5;
+let pickedDistrict = null;
+function focusDistrict(name) {
+  const d = districts.find((x) => x.name === name);
+  if (!d) return;
+  if (pickedDistrict != null) map.setFeatureState({ source: 'districts', id: pickedDistrict }, { pick: false });
+  pickedDistrict = d.fid;
+  map.setFeatureState({ source: 'districts', id: d.fid }, { pick: true });
+  if (S.base !== 'districts') setBase('districts');
+  map.fitBounds([[d.box[0], d.box[1]], [d.box[2], d.box[3]]], { padding: 70, pitch: 0, duration: 1400 });
+  const inside = (kind) => S.data[kind].filter((x) => x.lon >= d.box[0] && x.lon <= d.box[2] && x.lat >= d.box[1] && x.lat <= d.box[3] && d.polys.some((p) => inRing(x.lon, x.lat, p[0]))).length;
+  const card = $('card');
+  card.id = 'card';
+  const head = el('header');
+  const names = el('div');
+  names.append(el('span', 'kind', 'District'), el('h3', '', d.name));
+  const close = btn('', clear, 'icon');
+  close.innerHTML = '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+  close.setAttribute('aria-label', 'Close');
+  head.append(names, close);
+  const dl = el('dl');
+  const add = (k, v) => dl.append(el('dt', '', k), el('dd', '', String(v)));
+  add('Headquarters', d.hq || 'n/a');
+  add('Province', d.province);
+  add('Live cameras', inside('cameras'));
+  add('Incidents, 14 days', inside('incidents'));
+  add('River stations', inside('rivers'));
+  add('Air stations', inside('air'));
+  card.style.setProperty('--c', '#f0a63c');
+  card.replaceChildren(head, dl);
+  card.hidden = false;
+  S.sel = null; mark();
+}
 // Fit the whole country into the space the panels leave free.
 function goHome(duration) {
   const wide = innerWidth > 800;
@@ -628,6 +717,7 @@ $('modes').onclick = (e) => e.target.dataset.mode && setMode(e.target.dataset.mo
 $('base').onclick = (e) => e.target.dataset.base && setBase(e.target.dataset.base);
 $('buildings').onchange = (e) => map.setLayoutProperty('buildings', 'visibility', e.target.checked ? 'visible' : 'none');
 $('tags').onchange = () => map.triggerRepaint();
+$('measure').onclick = () => setMeasure(!measuring);
 $('wall-open').onclick = wall;
 $('tour').onclick = () => { if (S.tour) return stopTour(); clear(); tour(); };
 $('tilt').onclick = () => map.easeTo({ pitch: flat() ? 60 : 0, bearing: flat() ? map.getBearing() : 0 });
@@ -636,23 +726,31 @@ $('share').onclick = async () => { saveHash(); await new Promise((r) => setTimeo
 $('menu').onclick = () => $('menu').setAttribute('aria-expanded', $('layers').classList.toggle('open'));
 addEventListener('keydown', (e) => {
   if (e.target.matches?.('input')) return;
-  if (e.key === 'Escape') { if (!$('wall').hidden) wall(); else if (S.tour) stopTour(); else if (S.follow) stopFollow(); else clear(); }
+  if (e.key === 'Escape') { if (measuring) setMeasure(false); else if (!$('wall').hidden) wall(); else if (S.tour) stopTour(); else if (S.follow) stopFollow(); else clear(); }
   if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+  if (e.key === 'm') $('measure').click();
   const m = $('modes').children[e.key - 1];
   if (m) setMode(m.dataset.mode);
 });
 
+map.on('dblclick', (e) => { if (measuring) { e.preventDefault(); setMeasure(false); } });
 map.on('click', (e) => {
+  if (measuring) { addMeasurePoint(e.lngLat.lng, e.lngLat.lat); return; }
   const ids = Object.keys(LAYERS).concat('camera-groups').filter((id) => map.getLayer(id));
   const around = [[e.point.x - 7, e.point.y - 7], [e.point.x + 7, e.point.y + 7]];
   const order = ['planes', 'cameras', 'camera-groups', 'satellites', 'quakes', 'incidents', 'air', 'rivers', 'places'];
+  if (e.originalEvent._district) return;
   const f = map.queryRenderedFeatures(around, { layers: ids }).sort((a, b) => order.indexOf(a.layer.id) - order.indexOf(b.layer.id))[0];
   if (!f) return;
   if (f.layer.id === 'camera-groups') {
     map.getSource('cameras').getClusterExpansionZoom(f.properties.cluster_id).then((z) => map.easeTo({ center: f.geometry.coordinates, zoom: z + 0.3 }));
   } else select(f.source, f.properties.id);
 });
-map.on('mousemove', (e) => { map.getCanvas().style.cursor = map.queryRenderedFeatures(e.point, { layers: Object.keys(LAYERS).concat('camera-groups').filter((id) => map.getLayer(id)) }).length ? 'pointer' : ''; });
+let hoverDistrict = null;
+map.on('mousemove', 'district-fill', (e) => { if (hoverDistrict != null) map.setFeatureState({ source: 'districts', id: hoverDistrict }, { hover: false }); hoverDistrict = e.features[0].id; map.setFeatureState({ source: 'districts', id: hoverDistrict }, { hover: true }); });
+map.on('mouseleave', 'district-fill', () => { if (hoverDistrict != null) map.setFeatureState({ source: 'districts', id: hoverDistrict }, { hover: false }); hoverDistrict = null; });
+map.on('click', 'district-fill', (e) => { if (!measuring && !map.queryRenderedFeatures(e.point, { layers: Object.keys(LAYERS).filter((id) => map.getLayer(id) && S.on[id]) }).length) { e.originalEvent._district = true; focusDistrict(e.features[0].properties.name); } });
+map.on('mousemove', (e) => { if (measuring) return; map.getCanvas().style.cursor = map.queryRenderedFeatures(e.point, { layers: Object.keys(LAYERS).concat('camera-groups', 'district-fill').filter((id) => map.getLayer(id)) }).length ? 'pointer' : ''; });
 for (const ev of ['mousedown', 'touchstart', 'wheel']) map.on(ev, () => { stopTour(); if (S.follow) stopFollow(); });
 map.on('render', drawBoxes);
 map.on('move', hud);
@@ -665,7 +763,7 @@ map.once('style.load', () => {
   addLayers();
   const mode = hash.get('m');
   setMode([...$('modes').children].some((b) => b.dataset.mode === mode) ? mode : 'normal');
-  setBase(hash.get('b') === 'dark' ? 'dark' : 'sat');
+  setBase(['dark', 'flat', 'districts'].includes(hash.get('b')) ? hash.get('b') : 'sat');
   if (hash.has('l')) { const l = hash.get('l').split('.'); for (const k in LAYERS) toggle(k, l.includes(k)); }
   drawPanel(); hud();
   if (!hash.has('v')) goHome(0);
