@@ -109,7 +109,8 @@ const within = ['within', { type: 'Polygon', coordinates: [RING.filter((_, i) =>
 const good = await fetch('https://tiles.mapterhorn.com/5/23/13.webp', { signal: AbortSignal.timeout(4000) }).then((r) => r.ok, () => false);
 const DEM = good ? { type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], tileSize: 512, maxzoom: 12, encoding: 'terrarium', attribution: 'Terrain © Mapterhorn, Copernicus' }
   : { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 13, encoding: 'terrarium', attribution: 'Terrain: Mapzen, AWS' };
-// Buildings: Overture Maps, which adds footprints found in satellite images. Its releases expire, so ask for the newest.
+// Buildings: Overture Maps, which adds footprints found in satellite images. This is the public address in its docs;
+// tiles.overturemaps.org refuses pages.dev sites. Releases expire, so ask for the newest.
 const tiles = new Protocol();
 const walls = new Worker('walls.js', { type: 'module' });
 maplibregl.addProtocol('pmtiles', async (q, stop) => {
@@ -118,7 +119,7 @@ maplibregl.addProtocol('pmtiles', async (q, stop) => {
   if (t && r.data?.byteLength) { const copy = new Uint8Array(r.data).slice().buffer; walls.postMessage({ tile: copy, x: +t[1], y: +t[2] }, [copy]); }
   return r;
 });
-const OVERTURE = await fetch('https://stac.overturemaps.org/catalog.json', { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).then((d) => d.latest || d.links.find((l) => l.latest).title.split(' ')[0]).then((v) => (/^[\d.-]+$/.test(v) ? `pmtiles://https://tiles.overturemaps.org/${v}/buildings.pmtiles` : null)).catch(() => null);
+const OVERTURE = await fetch('https://stac.overturemaps.org/catalog.json', { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).then((d) => d.latest || d.links.find((l) => l.latest).title.split(' ')[0]).then((v) => (/^[\d.-]+$/.test(v) ? `pmtiles://https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/${v}/buildings.pmtiles` : null)).catch(() => null);
 const HOUSES = OVERTURE ? { source: 'houses', 'source-layer': 'building' } : { source: 'osm', 'source-layer': 'building' };
 // Few buildings in Nepal have a mapped height, so the rest get 2 to 5 storeys, always the same for the same building.
 const houseHeight = ['coalesce', ['get', 'height'], ['get', 'render_height'], ['*', 3.1, ['coalesce', ['get', 'num_floors'], ['+', 2, ['%', ['to-number', ['id'], 0], 4]]]]];
@@ -658,6 +659,7 @@ function search(q) {
     const score = (t) => { const i = t.toLowerCase().indexOf(q); return i < 0 ? 99 : i === 0 || t[i - 1] === ' ' ? 0 : 1; };
     hits = ['spots', 'cameras', 'planes', 'places', 'satellites', 'rivers', 'air'].flatMap((kind) => S.data[kind].map((x) => ({ text: LAYERS[kind].title(x), kind: LAYERS[kind].name, s: Math.min(score(LAYERS[kind].title(x)), score(x.place || x.reg || x.ne || '')), go: () => select(kind, x.id, true) })))
       .concat(districts.map((d) => ({ text: d.name, kind: 'District', s: score(d.name), go: () => focusDistrict(d.name) })))
+      .concat(towns.filter((t) => score(t.name) < 99 || t.ne?.includes(q)).slice(0, 40).map((t) => ({ text: t.name, kind: districtAt(t) || 'Town', s: Math.min(1, score(t.name)) + 0.5, go: () => map.flyTo({ center: [t.lon, t.lat], zoom: 14.5, pitch: 55 }) })))
       .filter((h) => h.s < 99).sort((a, b) => a.s - b.s || a.text.length - b.text.length).slice(0, 9);
     if (!hits.length) hits = [{ text: 'Nothing found', kind: '', go() {} }];
   }
@@ -677,6 +679,8 @@ function drawHits() {
   }));
 }
 function pick(i) { const h = hits[i]; if (!h) return; stopTour(); hits = []; drawHits(); $('q').value = ''; $('q').blur(); h.go(); }
+let towns = [];
+$('q').onfocus = () => getTowns().then((t) => { towns = t; });
 $('q').oninput = () => search($('q').value);
 $('q').onblur = () => { hits = []; drawHits(); };
 $('q').onkeydown = (e) => {
@@ -1005,6 +1009,9 @@ async function startSim(kind, at, course) {
   document.activeElement?.blur();
   g.start(kind, at, course);
 }
+// About five thousand towns and villages, loaded the first time they are needed.
+let townList;
+const getTowns = () => (townList ||= fetch('data/towns.json').then((r) => r.json()).then((d) => d.map(([name, lat, lon, ne]) => ({ name, lat, lon, ne }))).catch(() => { townList = null; return []; }));
 async function chooser(air) {
   const g = await getSim(); const kinds = Object.entries(g.VEHICLES).filter(([, v]) => !!v.air === air); let kind = kinds[0][0];
   const pick = el('div', 'pick'); const places = el('div', 'list');
@@ -1015,24 +1022,16 @@ async function chooser(air) {
   const best = localStorage.getItem('nepal-live-everest');
   const race = air && line('Everest run: 7 rings from Lukla to the summit', best ? `Best ${(+best).toFixed(0)} s` : 'Race', () => startSim(kind, null, true));
   if (race) { const h = el('h2', '', 'Challenge'); places.append(h, race); }
-  // Any town: our own places first, then the OpenStreetMap search service.
   const find = Object.assign(el('input', 'field'), { type: 'search', placeholder: 'Your town or village' }); find.setAttribute('aria-label', 'Your town or village');
-  const found = el('div', 'list'); let wait = 0; let ask = 0;
-  const go = (name, sub, p) => line(name, sub, () => startSim(kind, [p.lon, p.lat, 0]));
-  find.oninput = () => {
-    clearTimeout(wait); const q = find.value.trim(); const mine = ++ask;
+  const found = el('div', 'list'); let ask = 0;
+  find.oninput = async () => {
+    const q = find.value.trim().toLowerCase(); const mine = ++ask;
     if (q.length < 2) return found.replaceChildren();
-    const own = [...S.data.places, ...SPOTS].filter((x) => x.name.toLowerCase().includes(q.toLowerCase())).slice(0, 4);
-    found.replaceChildren(...own.map((x) => go(x.name, x.district || districtAt(x), x)));
-    wait = setTimeout(async () => {
-      try {
-        const d = await (await fetch(`https://photon.komoot.io/api/?limit=8&lang=en&bbox=${[...BOX[0], ...BOX[1]]}&q=${encodeURIComponent(q)}`)).json();
-        if (mine !== ask) return;
-        const more = d.features.map((f) => ({ name: f.properties.name, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] })).filter((x) => x.name && inNepal(x) && !own.some((o) => km(o, x) < (o.name === x.name ? 12 : 1)));
-        found.append(...more.map((x) => go(x.name, districtAt(x), x)));
-        if (!found.children.length) found.append(el('p', 'note', 'Nothing found. Move the map to your town and start from there.'));
-      } catch { if (mine === ask && !own.length) found.append(el('p', 'note', 'Search is not answering. Move the map to your town and start from there.')); }
-    }, 450);
+    const towns = await getTowns(); if (mine !== ask) return;
+    const rank = (x) => (x.name.toLowerCase() === q ? 0 : x.name.toLowerCase().startsWith(q) ? 1 : 2);
+    const hits = [...towns, ...S.data.places, ...SPOTS].filter((x) => x.name.toLowerCase().includes(q) || x.ne?.includes(q)).sort((a, b) => rank(a) - rank(b));
+    const list = []; for (const x of hits) { if (!list.some((o) => o.name === x.name && km(o, x) < 12)) list.push(x); if (list.length === 9) break; }
+    found.replaceChildren(...(list.length ? list.map((x) => line(x.name, x.district || districtAt(x), () => startSim(kind, [x.lon, x.lat, 0]))) : [el('p', 'note', 'Not in the list. Move the map to your town and start from there.')]));
   };
   const me = btn('Start where I am', () => navigator.geolocation?.getCurrentPosition(({ coords: c }) => { const p = { lon: c.longitude, lat: c.latitude }; if (inNepal(p)) startSim(kind, [p.lon, p.lat, 0]); else toast('You seem to be outside Nepal. Search for a town instead.'); }, () => toast('Your location is not available. Search for a town instead.')));
   me.style.border = '1px solid var(--line)';

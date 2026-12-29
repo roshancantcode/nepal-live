@@ -11,7 +11,7 @@ All feeds are public and need no key.
 - **Roads, water, names** — OpenFreeMap vector tiles, OpenStreetMap (ODbL).
 - **Buildings** — Overture Maps Foundation (ODbL), newest release picked automatically.
 - **Terrain** — Mapterhorn (Copernicus GLO-30 in Nepal), fallback Mapzen/AWS terrain tiles.
-- **Town search when flying or riding** — Photon by komoot, OpenStreetMap data.
+- **Towns and villages** — Wikidata (CC0), bundled in `public/data/towns.json`.
 - **Road routing** — OSRM demo server (router.project-osrm.org), OpenStreetMap roads.
 - **Cameras** — public YouTube live streams, listed in `cameras.json`.
 

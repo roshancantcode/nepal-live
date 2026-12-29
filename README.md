@@ -94,6 +94,6 @@ Run the checks with `node test.mjs`.
 - The simulator is a game, not for real navigation. Neither is the map.
 - Every camera is one its owner chose to make public. Please do not add private or unsecured cameras.
 - Dense cities download a few MB of buildings the first time.
-- Your browser loads maps, town search, Wikipedia text, weather and radio directly from those services.
+- Your browser loads maps, Wikipedia text, weather and radio directly from those services.
 
 Data and licences are listed in [DATA_SOURCES.md](DATA_SOURCES.md).
