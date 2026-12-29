@@ -21,7 +21,7 @@ function pipe(upstream, res, type, cache) {
 
 async function api(url, res) {
   const [, , name, id] = url.pathname.split('/');
-  if (feeds[name]) return json(res, await feeds[name]());
+  if (Object.hasOwn(feeds, name)) return json(res, await feeds[name]());
   if (name === 'cameras') return json(res, await cameras());
   if (name === 'flight') return json(res, await flight(url.searchParams.get('hex') || '', url.searchParams.get('call') || ''));
   if (name === 'route') return json(res, await route(url.searchParams.get('pts') || ''));

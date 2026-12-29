@@ -1,5 +1,6 @@
 import * as maplibregl from './vendor/maplibre-gl.mjs';
 import * as orbit from './vendor/satellite.es.js';
+import * as earth from './earth.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -9,7 +10,27 @@ const PLACES = (await (await fetch('data/places.json')).json()).map(([name, type
 const NEPAL = await (await fetch('data/nepal.json')).json();
 const RING = NEPAL.geometry.coordinates[0];
 const BOX = [[80.05, 26.34], [88.21, 30.48]];
-const VOID = '#0d0f12';
+let VOID = '#0d0f12';
+const SPOTS = await (await fetch('data/spots.json')).json();
+const FACTS = await (await fetch('data/district-facts.json')).json();
+const PROVINCES = ['', 'Koshi', 'Madhesh', 'Bagmati', 'Gandaki', 'Lumbini', 'Karnali', 'Sudurpashchim'];
+const KINDS = { temple: 'Temple', buddhist: 'Buddhist site', heritage: 'Heritage', museum: 'Museum', lake: 'Lake', waterfall: 'Waterfall', park: 'Nature and parks', cave: 'Cave', trek: 'Trekking', view: 'Town or viewpoint', peak: 'Mountain', glacier: 'Glacier' };
+
+// ---------- settings, kept only in this browser
+const THEMES = {
+  Saffron: { solid: '#15181d', ink: '#f4f2ed', text: '#cbc8c1', muted: '#98958d', accent: '#f0a63c', void: '#0d0f12' },
+  Rara: { solid: '#0f1c22', ink: '#eef6f7', text: '#bfcfd2', muted: '#869ba0', accent: '#5cc8d7', void: '#081216' },
+  Gurans: { solid: '#1d1518', ink: '#f8eff1', text: '#d6c6ca', muted: '#a18e94', accent: '#f0718b', void: '#130c0e' },
+  Terai: { solid: '#131c16', ink: '#eff6ee', text: '#c2d0c3', muted: '#8a9c8d', accent: '#8fcf7a', void: '#0b120d' },
+  Himal: { solid: '#fbfbf9', ink: '#17191d', text: '#3d4148', muted: '#6a6e76', accent: '#c2410c', void: '#dfe4e6', light: true },
+};
+const prefs = { theme: 'Saffron', accent: '', speed: 1, quality: 'balanced', sound: true, terrain: true, buildings: true, names: true, key: '' };
+try { Object.assign(prefs, JSON.parse(localStorage.getItem('nepal-live') || '{}')); } catch { /* private window */ }
+if (!THEMES[prefs.theme]) prefs.theme = 'Saffron';
+const keep = () => { try { localStorage.setItem('nepal-live', JSON.stringify(prefs)); } catch { /* private window */ } };
+const theme = () => ({ ...THEMES[prefs.theme], ...(prefs.accent && { accent: prefs.accent }) });
+const bright = (hex) => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000; };
+VOID = theme().void;
 const HOME = { center: [84.13, 28.4], zoom: 6.4, pitch: 0, bearing: 0 };
 
 // ---------- geometry
@@ -50,11 +71,14 @@ const LAYERS = {
     rows: (r) => [['Status', RIVER[r.level][0]], ['Water level', `${r.water.toFixed(2)} m`], ['Warning at', r.warning && `${r.warning} m`], ['Danger at', r.danger && `${r.danger} m`], ['Trend', r.trend], ['Basin', r.basin], ['Measured', when(r.time)]] },
   air: { name: 'Air quality', color: '#5fcf7a', every: 600, off: true, tint: (a) => aqi(a.aqi)[2], size: () => 12, label: (a) => String(a.aqi), title: (a) => a.name,
     rows: (a) => [['Air quality index', a.aqi], ['Meaning', aqi(a.aqi)[1]], ['PM2.5', a.pm25 != null && `${a.pm25} µg/m³`], ['Measured', when(a.time)]] },
+  spots: { name: 'Tourist places', color: '#ffd9a0', icon: (p) => `s-${p.cat}`, title: (p) => p.name,
+    rows: (p) => [['Type', KINDS[p.cat]], ['नेपाली', p.ne], ['Height', !p.near && heightOf(p)], ['Position', p.near && 'Approximate, centre of the area']] },
   satellites: { name: 'Satellites', color: '#d9c7ff', every: 21600, icon: 'sat', off: true, title: (s) => s.name,
     rows: (s) => [['Altitude', num(s.alt, ' km')], ['Speed', num(s.speed * 3600, ' km/h')], ['Above Kathmandu', s.elev > 0 ? `${num(s.elev)}° up, ${compass(s.azim)}` : 'Below the horizon'], ['Next pass', s.pass]] },
   places: { name: 'Peaks and airports', color: '#f3efe6', off: true, icon: (p) => p.type, title: (p) => p.name,
     rows: (p) => [['Type', { peak: 'Mountain', airport: 'Airport', city: 'City' }[p.type]], ['Height', p.height && num(p.height, ' m')]] },
 };
+const heightOf = (p) => { const h = map.queryTerrainElevation?.([p.lon, p.lat]); return h ? `about ${num(Math.round(h / 10) * 10)} m` : null; };
 const S = { data: {}, info: {}, on: {}, sel: null, follow: null, day: 14, base: 'sat', mode: 'normal', trails: {}, tour: null };
 for (const k in LAYERS) { S.on[k] = !LAYERS[k].off; S.data[k] = []; }
 const find = (kind, id) => S.data[kind]?.find((x) => x.id === id);
@@ -72,15 +96,23 @@ const text = (field, size, extra) => ({ 'text-field': field, 'text-font': ['Noto
 const halo = { 'text-color': '#f6f3ec', 'text-halo-color': 'rgba(8,10,13,.85)', 'text-halo-width': 1.3 };
 const placeName = ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']];
 
-const DARK_SKY = { 'sky-color': VOID, 'horizon-color': '#1b2026', 'fog-color': VOID, 'sky-horizon-blend': 0.5, 'horizon-fog-blend': 0.3, 'fog-ground-blend': 0.95 };
+const VOID_SKY = () => ({ 'sky-color': VOID, 'horizon-color': VOID, 'fog-color': VOID, 'sky-horizon-blend': 0.5, 'horizon-fog-blend': 0.3, 'fog-ground-blend': 0.95 });
+const DARK_SKY = VOID_SKY();
 const DAY_SKY = { 'sky-color': '#5f8fc4', 'horizon-color': '#dfe7ec', 'fog-color': '#c9d3da', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.85 };
 const LIMIT = [79.9, 26.2, 88.35, 30.6];
 // Everything on earth except Nepal, painted over the map.
 const OUTSIDE = { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[40, 0], [130, 0], [130, 60], [40, 60], [40, 0]], RING] } };
 const within = ['within', { type: 'Polygon', coordinates: [RING.filter((_, i) => i % 6 === 0 || i === RING.length - 1)] }];
 
+const ratio = () => Math.min(devicePixelRatio, { fast: 0.85, balanced: 1.35, sharp: 3 }[prefs.quality] || 1.35);
+const ROADS = ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'track'], true, false];
+// Roads thin out by importance, like a printed map.
+const roadWidth = (extra) => { const w = (big, mid, low) => ['+', extra, ['match', ['get', 'class'], ['motorway', 'trunk'], big, ['primary', 'secondary'], mid, low]]; return ['interpolate', ['exponential', 1.4], ['zoom'], 7, w(0.9, 0.4, 0), 11, w(2, 1.3, 0.3), 14, w(5, 4, 2), 18, w(17, 14, 9)]; };
+// A width in real metres at Nepal's latitude.
+const metres = (m) => { const k = (z) => (2 ** z * 512) / (40075016 * Math.cos(28 * rad)); return ['interpolate', ['exponential', 2], ['zoom'], 14, ['*', m, k(14)], 24, ['*', m, k(24)]]; };
+const vis = (on) => (on ? 'visible' : 'none');
 const map = new maplibregl.Map({
-  container: 'map', ...start, minZoom: 4.6, maxZoom: 18.5, maxPitch: 85, maxBounds: [[72, 19], [96, 37]], attributionControl: false,
+  container: 'map', ...start, minZoom: 4.6, maxZoom: 19, pixelRatio: ratio(), fadeDuration: 120, keyboard: false, dragPan: { linearity: 0.28, maxSpeed: 2600, deceleration: 3000 }, maxPitch: 85, maxBounds: [[72, 19], [96, 37]], attributionControl: false,
   style: {
     version: 8, glyphs: `${OFM}/fonts/{fontstack}/{range}.pbf`,
     sky: { ...DARK_SKY },
@@ -90,35 +122,51 @@ const map = new maplibregl.Map({
       shade: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 13, encoding: 'terrarium' },
       osm: { type: 'vector', url: `${OFM}/planet`, attribution: '© OpenStreetMap contributors, OpenFreeMap' },
       districts: { type: 'geojson', data: 'data/districts.json' },
-      nepal: { type: 'geojson', data: NEPAL, tolerance: 0.1 },
-      outside: { type: 'geojson', data: OUTSIDE, tolerance: 0.1 },
+      nepal: { type: 'geojson', data: NEPAL },
+      outside: { type: 'geojson', data: OUTSIDE },
     },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': VOID } },
       { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-saturation': -0.15, 'raster-fade-duration': 150 } },
-      { id: 'hills', type: 'hillshade', source: 'shade', layout: { visibility: 'none' }, paint: { 'hillshade-shadow-color': '#050607', 'hillshade-highlight-color': '#4a5058', 'hillshade-accent-color': '#22262b', 'hillshade-exaggeration': 0.6 } },
+      { id: 'land', type: 'fill', source: 'osm', 'source-layer': 'landcover', layout: { visibility: 'none' }, paint: { 'fill-color': '#ccc', 'fill-opacity': 0.8 } },
+      { id: 'parks', type: 'fill', source: 'osm', 'source-layer': 'park', layout: { visibility: 'none' }, paint: { 'fill-color': '#8fbf7a', 'fill-opacity': 0.25 } },
+      { id: 'urban', type: 'fill', source: 'osm', 'source-layer': 'landuse', layout: { visibility: 'none' }, filter: ['match', ['get', 'class'], ['residential', 'commercial', 'industrial'], true, false], paint: { 'fill-color': '#ddd', 'fill-opacity': 0.6 } },
+      { id: 'hills', type: 'hillshade', source: 'shade', layout: { visibility: 'none' }, paint: { 'hillshade-exaggeration': 0.5 } },
       { id: 'water', type: 'fill', source: 'osm', 'source-layer': 'water', layout: { visibility: 'none' }, paint: { 'fill-color': '#1d3a52' } },
-      { id: 'streams', type: 'line', source: 'osm', 'source-layer': 'waterway', layout: { visibility: 'none' }, paint: { 'line-color': '#2b5474', 'line-width': 1 } },
-      { id: 'roads', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 10, filter: ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor'], true, false], paint: { 'line-color': '#f3e7cf', 'line-opacity': 0.35, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.5, 14, 1.6, 18, 5] } },
+      { id: 'streams', type: 'line', source: 'osm', 'source-layer': 'waterway', layout: { visibility: 'none' }, paint: { 'line-color': '#2b5474', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 14, 2.4] } },
+      { id: 'road-case', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 11, filter: ROADS, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#999', 'line-width': roadWidth(1.6) } },
+      { id: 'roads', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 7, filter: ROADS, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#fff', 'line-width': roadWidth(0) } },
+      { id: 'asphalt', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 14, filter: ROADS, layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'class'], ['track', 'path'], '#8a7558', '#45484d'], 'line-width': metres(['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], 11, 'secondary', 9, 'tertiary', 7.5, 'track', 3.5, 5.5]) } },
+      { id: 'asphalt-line', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 15, filter: ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary'], true, false], layout: { visibility: 'none' }, paint: { 'line-color': '#f2ead8', 'line-width': metres(0.18), 'line-dasharray': [16, 22] } },
       { id: 'district-lines', type: 'line', source: 'districts', minzoom: 7.5, paint: { 'line-color': '#fff', 'line-opacity': ['interpolate', ['linear'], ['zoom'], 7.5, 0, 8.5, 0.3, 12, 0.12], 'line-width': 0.8 } },
       { id: 'buildings', type: 'fill-extrusion', source: 'osm', 'source-layer': 'building', minzoom: 14, paint: { 'fill-extrusion-color': '#c9c3b6', 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-opacity': 0.75 } },
       { id: 'outside', type: 'fill', source: 'outside', paint: { 'fill-color': VOID, 'fill-antialias': false } },
-      { id: 'border-glow', type: 'line', source: 'nepal', layout: { 'line-join': 'round' }, paint: { 'line-color': '#f0a63c', 'line-width': 9, 'line-blur': 9, 'line-opacity': 0.55 } },
+      { id: 'border-glow', type: 'line', source: 'nepal', maxzoom: 11, layout: { 'line-join': 'round' }, paint: { 'line-color': '#f0a63c', 'line-width': 9, 'line-blur': 9, 'line-opacity': 0.55 } },
       { id: 'border', type: 'line', source: 'nepal', layout: { 'line-join': 'round' }, paint: { 'line-color': '#fff6e6', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 1.8, 9, 3] } },
+      { id: 'road-names', type: 'symbol', source: 'osm', 'source-layer': 'transportation_name', minzoom: 13, layout: text(placeName, 11, { 'symbol-placement': 'line', visibility: 'none' }), paint: halo },
+      { id: 'poi', type: 'symbol', source: 'osm', 'source-layer': 'poi', minzoom: 15.5, filter: within, layout: text(placeName, 11, { visibility: 'none', 'text-max-width': 8, 'symbol-sort-key': ['coalesce', ['get', 'rank'], 99] }), paint: halo },
       { id: 'towns', type: 'symbol', source: 'osm', 'source-layer': 'place', filter: ['all', within, ['any', ['==', ['get', 'class'], 'city'], ['all', ['>=', ['zoom'], 8.5], ['==', ['get', 'class'], 'town']], ['all', ['>=', ['zoom'], 11.5], ['==', ['get', 'class'], 'village']]]], layout: text(placeName, ['match', ['get', 'class'], 'city', 13, 11.5], { 'symbol-sort-key': ['coalesce', ['get', 'rank'], 99] }), paint: halo },
     ],
     terrain: { source: 'dem', exaggeration: 1 },
   },
 });
 map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
+map.once('load', () => document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
-window.nepalLive = { map, S };
+map.scrollZoom.setWheelZoomRate(1 / 260);
+map.scrollZoom.setZoomRate(1 / 75);
+let sim = null;
+window.nepalLive = { map, S, get sim() { return sim; } };
 
 const ICONS = {
   plane: 'M16 2l2 3v7l11 7v3l-11-3.5V25l4 3v2l-6-1.5L10 30v-2l4-3v-6.5L3 22v-3l11-7V5z',
   heli: 'M15 3h2v5l9-4 1 2-9 4.5c2 1 3 3 3 5.5 0 3-1.5 5-3 6v4h3v2H11v-2h3v-4c-1.5-1-3-3-3-6 0-2.5 1-4.5 3-5.5L5 6l1-2 9 4z',
   camera: 'M3 9h17a2 2 0 0 1 2 2v2.5l7-4v13l-7-4V21a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2z',
   sat: 'M12 12h8v8h-8zM1 11h9v10H1zM22 11h9v10h-9z',
+  's-temple': 'M16 3l3 5h-1v3h7l3 5h-3v11H7V16H4l3-5h7V8h-1z', 's-buddhist': 'M15 2h2v4l3 5c5 1 8 5 8 9h2v5H2v-5h2c0-4 3-8 8-9l3-5z', 's-heritage': 'M4 26V11h4v4h4V7h2V4h4v3h2v8h4v-4h4v15h-9v-6h-6v6z',
+  's-museum': 'M16 4l13 7v3H3v-3zM5 16h4v8H5zM14 16h4v8h-4zM23 16h4v8h-4zM3 25h26v3H3z', 's-lake': 'M3 14c4-5 7-5 11 0s7 5 14 0v5c-7 5-10 5-14 0s-7-5-11 0zM3 22c4-5 7-5 11 0s7 5 14 0v5c-7 5-10 5-14 0s-7-5-11 0z',
+  's-waterfall': 'M5 4h22v5h-3v11h-4V9h-2v14h-4V9h-2v11H8V9H5zM4 25h24v3H4z', 's-park': 'M16 2l8 11h-4l6 9h-8v7h-4v-7H6l6-9H8z', 's-cave': 'M3 27C3 14 8 5 16 5s13 9 13 22h-7c0-6-2-10-6-10s-6 4-6 10z',
+  's-trek': 'M17 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM13 10h5l3 5h4v3h-6l-2-3-1 5 4 4v6h-3v-5l-5-4-3 9H6l5-13-3 2v4H5v-6z', 's-view': 'M16 8c7 0 12 8 12 8s-5 8-12 8S4 16 4 16s5-8 12-8zm0 3a5 5 0 1 0 .01 0z', 's-peak': 'M16 5l13 22H3z', 's-glacier': 'M12 6l5 8 3-4 9 17H3z',
   peak: 'M16 6l12 20H4z', airport: 'M16 5a11 11 0 1 0 .01 0zM14 10h4v12h-4z', city: 'M16 11a5 5 0 1 0 .01 0z',
 };
 function addIcons() {
@@ -128,7 +176,7 @@ function addIcons() {
     g.scale(2, 2);
     const p = new Path2D(d);
     g.strokeStyle = 'rgba(8,10,13,.9)'; g.lineWidth = 3; g.lineJoin = 'round'; g.stroke(p);
-    g.fillStyle = (LAYERS[{ plane: 'planes', heli: 'planes', camera: 'cameras', sat: 'satellites' }[name]] || LAYERS.places).color;
+    g.fillStyle = (LAYERS[{ plane: 'planes', heli: 'planes', camera: 'cameras', sat: 'satellites' }[name]] || (name.startsWith('s-') ? LAYERS.spots : LAYERS.places)).color;
     g.fill(p, 'evenodd');
     map.addImage(name, g.getImageData(0, 0, 64, 64), { pixelRatio: 2.6 });
   }
@@ -143,7 +191,7 @@ function features(kind) {
   const L = LAYERS[kind];
   return fc(visible(kind).map((x) => point(pos(kind, x), {
     id: x.id, icon: typeof L.icon === 'function' ? L.icon(x) : L.icon || '', color: L.tint?.(x) || L.color, size: L.size?.(x) || 5,
-    rot: kind === 'planes' ? x.track : 0, label: L.label ? L.label(x) : kind === 'places' && x.height ? `${x.name}\n${num(x.height)} m` : L.title(x), dim: kind === 'cameras' && !x.live ? 0.35 : 1, rank: x.height ? -x.height : 0,
+    rot: kind === 'planes' ? x.track : 0, label: L.label ? L.label(x) : kind === 'places' && x.height ? `${x.name}\n${num(x.height)} m` : L.title(x), dim: kind === 'cameras' && !x.live ? 0.35 : 1, rank: x.height ? -x.height : x.rank ? -x.rank : 0, cat: x.cat || '',
   })));
 }
 const draw = (kind) => map.getSource(kind)?.setData(features(kind));
@@ -160,14 +208,14 @@ function addLayers() {
   map.addLayer({ id: 'measure-dot', type: 'circle', source: 'measure', filter: ['==', '$type', 'Point'], paint: { 'circle-radius': 5, 'circle-color': '#17130b', 'circle-stroke-color': '#f0a63c', 'circle-stroke-width': 2 } });
   map.addSource('selected', { type: 'geojson', data: fc([]) });
   map.addLayer({ id: 'selected', type: 'circle', source: 'selected', paint: { 'circle-radius': 19, 'circle-color': 'rgba(240,166,60,.12)', 'circle-stroke-color': '#f0a63c', 'circle-stroke-width': 1.6 } });
-  for (const kind of ['rivers', 'incidents', 'quakes', 'air', 'places', 'satellites', 'cameras', 'planes']) {
+  for (const kind of ['spots', 'rivers', 'incidents', 'quakes', 'air', 'places', 'satellites', 'cameras', 'planes']) {
     const L = LAYERS[kind];
     map.addSource(kind, { type: 'geojson', data: features(kind), ...(kind === 'cameras' && { cluster: true, clusterRadius: 34, clusterMaxZoom: 15 }) });
     const layout = { visibility: S.on[kind] ? 'visible' : 'none' };
     if (L.icon) {
       map.addLayer({ id: kind, type: 'symbol', source: kind, ...(kind === 'cameras' && { filter: ['!', ['has', 'point_count']] }),
         layout: { ...layout, 'icon-image': ['get', 'icon'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': kind === 'planes' ? 'map' : 'viewport', 'icon-pitch-alignment': kind === 'planes' ? 'map' : 'viewport',
-          'icon-allow-overlap': kind !== 'places', 'text-optional': true, 'symbol-sort-key': ['get', 'rank'], ...text(['get', 'label'], 11, { 'text-offset': [0, 1.35], 'text-anchor': 'top' }) },
+          'icon-allow-overlap': kind !== 'places' && kind !== 'spots', 'icon-size': kind === 'spots' ? 0.72 : 1, 'icon-padding': kind === 'spots' ? 5 : 2, 'text-optional': true, 'symbol-sort-key': ['get', 'rank'], ...text(['get', 'label'], 11, { 'text-offset': [0, 1.35], 'text-anchor': 'top' }) },
         paint: { ...halo, 'icon-opacity': ['get', 'dim'] } });
     } else {
       map.addLayer({ id: kind, type: 'circle', source: kind, layout, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, ['*', ['get', 'size'], 0.6], 11, ['get', 'size']], 'circle-color': ['get', 'color'], 'circle-opacity': kind === 'quakes' ? 0.45 : 0.9, 'circle-stroke-color': kind === 'quakes' ? '#ff5470' : 'rgba(8,10,13,.8)', 'circle-stroke-width': 1.2 } });
@@ -183,6 +231,7 @@ const EXTRA = { cameras: ['camera-groups', 'camera-count'], air: ['air-text'] };
 
 // ---------- layer panel
 function drawPanel() {
+  drawTypes();
   document.querySelector('.replay').hidden = !S.on.incidents && !S.on.quakes;
   $('layer-list').replaceChildren(...Object.entries(LAYERS).map(([kind, L]) => {
     const li = el('li');
@@ -310,7 +359,7 @@ function select(kind, id, fly) {
   if (LAYERS[kind].dated && !inDay(x.time)) setDay(14);
   closeCard();
   $('wall').hidden = true;
-  $('layers').classList.remove('open');
+  if (innerWidth <= 800) openLayers(false);
   S.sel = { kind, id };
   if (kind === 'satellites') x.pass = nextPass(x);
   if (kind === 'planes') fetch(`/api/flight?hex=${x.id}&call=${encodeURIComponent(x.call)}`).then((r) => r.json()).then((d) => { S.extra = { id, ...d.items }; if (S.sel?.id === id) { refreshCard(); mark(); } }).catch(() => {});
@@ -320,7 +369,7 @@ function select(kind, id, fly) {
 }
 function flyTo(kind, x) {
   const p = pos(kind, x);
-  const zoom = { cameras: 14, planes: 9.5, satellites: 5, places: x.type === 'peak' ? 12 : 13.5, quakes: 9 }[kind] || 11.5;
+  const zoom = { cameras: 14, planes: 9.5, satellites: 5, places: x.type === 'peak' ? 12 : 13.5, spots: { peak: 12, park: 11.5, trek: 13, glacier: 12, lake: 14 }[x.cat] || 15.5, quakes: 9 }[kind] || 11.5;
   map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(zoom, kind === 'satellites' ? 0 : Math.min(map.getZoom(), 15)), pitch: kind === 'satellites' ? 0 : 60, duration: 2600, essential: false });
 }
 function rows(kind, x) {
@@ -349,21 +398,23 @@ function drawCard(kind, x) {
   names.append(el('span', 'kind', L.name), el('h3', '', L.title(x)));
   const close = btn('', clear, 'icon');
   close.setAttribute('aria-label', 'Close');
-  close.innerHTML = '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+  close.innerHTML = X;
   head.append(names, close);
   const acts = el('div', 'acts');
   if (kind === 'planes') acts.append(btn('Ride along', () => follow('chase'), 'main'), btn('Cockpit', () => follow('cockpit')), btn('Follow', () => follow('map')));
   else if (kind === 'satellites') acts.append(btn('Follow', () => follow('map'), 'main'));
   else acts.append(btn('Fly here', () => flyTo(kind, x), kind === 'cameras' ? '' : 'main'), btn('Orbit', () => follow('orbit')));
-  card.style.setProperty('--c', L.color);
-  card.replaceChildren(head, ...(kind === 'cameras' ? [screen(x)] : []), table(kind, x), acts, ...(kind === 'satellites' ? [] : [nearby(kind, x)]));
+  if (kind === 'spots' || kind === 'places') acts.append(btn('Drive from Kathmandu', () => { setMeasure(true); addMeasurePoint(85.3157, 27.7088).then(() => addMeasurePoint(x.lon, x.lat)); map.fitBounds([[Math.min(85.3157, x.lon), Math.min(27.7088, x.lat)], [Math.max(85.3157, x.lon), Math.max(27.7088, x.lat)]], { padding: 120, pitch: 0 }); }));
+  if (kind === 'spots' || kind === 'places') acts.append(btn('Fly around', () => startSim('heli', [x.lon, x.lat - 0.02, 0])));
+  const extra = kind === 'cameras' ? [screen(x), weather(x)] : kind === 'spots' ? [about(x.wiki, x.desc), weather(x)] : kind === 'places' ? [about(x.name.replace(/ Airport$/, (m) => m)), weather(x)] : [];
+  card.replaceChildren(head, ...extra, table(kind, x), acts, ...(kind === 'satellites' ? [] : [nearby(kind, x)]));
   card.hidden = false;
   card.scrollTop = 0;
 }
 function nearby(kind, x) {
   const here = pos(kind, x);
   const box = el('div', 'near');
-  const list = ['cameras', 'planes', 'incidents', 'quakes', 'rivers', 'air', 'places'].flatMap((k) => S.data[k].filter((y) => y.id !== x.id && (k !== 'cameras' || y.live)).map((y) => ({ k, y, d: km(here, pos(k, y)) })));
+  const list = ['spots', 'cameras', 'planes', 'incidents', 'quakes', 'rivers', 'air', 'places'].flatMap((k) => S.data[k].filter((y) => y.id !== x.id && (k !== 'cameras' || y.live)).map((y) => ({ k, y, d: km(here, pos(k, y)) })));
   const cam = list.filter((n) => n.k === 'cameras').sort((a, b) => a.d - b.d)[0];
   const near = list.filter((n) => n.d < 50 && n !== cam).sort((a, b) => a.d - b.d).slice(0, 6);
   if (cam) near.unshift(cam);
@@ -448,7 +499,7 @@ function follow(how) {
   toast(how === 'orbit' ? 'Orbiting. Drag to stop.' : 'Following. Drag to stop.');
 }
 function unride() {
-  map.setSky(DARK_SKY);
+  map.setSky(VOID_SKY());
   map.setLayoutProperty('planes', 'visibility', S.on.planes ? 'visible' : 'none');
   map.setCenterClampedToGround(true);
 }
@@ -463,12 +514,28 @@ function stopFollow() {
   }
   mark();
 }
+// WASD and arrows move, Q and E turn, R and F tilt, Z and X zoom. Speed eases in and out.
+const held = new Set();
+const vel = { x: 0, y: 0, z: 0, b: 0, p: 0 };
+function steer(dt) {
+  const on = (...k) => (k.some((x) => held.has(x)) ? 1 : 0);
+  const fast = (held.has('shift') ? 2.4 : 1) * prefs.speed;
+  const want = { x: (on('d', 'arrowright') - on('a', 'arrowleft')) * 820 * fast, y: (on('s', 'arrowdown') - on('w', 'arrowup')) * 820 * fast, z: (on('x', '+', '=') - on('z', '-')) * 1.9 * fast, b: (on('e') - on('q')) * 85 * prefs.speed, p: (on('r') - on('f')) * 55 * prefs.speed };
+  let moving = false;
+  for (const k in vel) { vel[k] += (want[k] - vel[k]) * (1 - Math.exp(-9 * dt)); if (Math.abs(vel[k]) < 0.01 && !want[k]) vel[k] = 0; else moving = true; }
+  if (!moving) return;
+  if (want.x || want.y) { stopTour(); if (S.follow) stopFollow(); }
+  const mid = [innerWidth / 2 + vel.x * dt, innerHeight / 2 + vel.y * dt];
+  map.jumpTo({ ...((vel.x || vel.y) && { center: map.unproject(mid) }), zoom: map.getZoom() + vel.z * dt, bearing: map.getBearing() + vel.b * dt, pitch: Math.max(0, Math.min(85, map.getPitch() + vel.p * dt)) });
+}
 let lastFrame = 0;
 let smooth = null;
 function frame(t) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (t - lastFrame) / 1000);
   lastFrame = t;
+  if (sim?.active) return;
+  steer(dt);
   const x = S.follow && S.sel && find(S.sel.kind, S.sel.id);
   if (!x) { smooth = null; if (S.follow) stopFollow(); return; }
   if (S.follow === 'orbit') { map.jumpTo({ bearing: map.getBearing() + dt * 6 }); return; }
@@ -490,6 +557,10 @@ function frame(t) {
 // ---------- labels over everything in view
 const boxes = $('boxes');
 function drawBoxes() {
+  const show = !sim?.active && (S.follow === 'chase' || ($('tags').checked && !riding()));
+  if (boxes.hidden && !show) return;
+  boxes.hidden = !show;
+  if (!show) return;
   const g = boxes.getContext('2d');
   const dpr = devicePixelRatio;
   if (boxes.width !== innerWidth * dpr || boxes.height !== innerHeight * dpr) { boxes.width = innerWidth * dpr; boxes.height = innerHeight * dpr; }
@@ -544,7 +615,7 @@ function search(q) {
   else if (q.length < 2) hits = [];
   else {
     const score = (t) => { const i = t.toLowerCase().indexOf(q); return i < 0 ? 99 : i === 0 || t[i - 1] === ' ' ? 0 : 1; };
-    hits = ['cameras', 'planes', 'places', 'satellites', 'rivers', 'air'].flatMap((kind) => S.data[kind].map((x) => ({ text: LAYERS[kind].title(x), kind: LAYERS[kind].name, s: Math.min(score(LAYERS[kind].title(x)), score(x.place || x.reg || '')), go: () => select(kind, x.id, true) })))
+    hits = ['spots', 'cameras', 'planes', 'places', 'satellites', 'rivers', 'air'].flatMap((kind) => S.data[kind].map((x) => ({ text: LAYERS[kind].title(x), kind: LAYERS[kind].name, s: Math.min(score(LAYERS[kind].title(x)), score(x.place || x.reg || x.ne || '')), go: () => select(kind, x.id, true) })))
       .concat(districts.map((d) => ({ text: d.name, kind: 'District', s: score(d.name), go: () => focusDistrict(d.name) })))
       .filter((h) => h.s < 99).sort((a, b) => a.s - b.s || a.text.length - b.text.length).slice(0, 9);
     if (!hits.length) hits = [{ text: 'Nothing found', kind: '', go() {} }];
@@ -643,19 +714,95 @@ async function addMeasurePoint(lng, lat) {
 // ---------- controls
 let toastTimer;
 function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3500); }
-function setMode(m) { S.mode = m; document.body.dataset.mode = m; for (const b of $('modes').children) b.setAttribute('aria-pressed', b.dataset.mode === m); saveHash(); }
-function setBase(b) {
-  S.base = b;
-  for (const x of $('base').children) x.setAttribute('aria-pressed', x.dataset.base === b);
-  const imagery = b === 'sat' || b === 'districts';
-  map.setLayoutProperty('sat', 'visibility', imagery ? 'visible' : 'none');
-  if (imagery) map.setPaintProperty('sat', 'raster-saturation', b === 'districts' ? -0.75 : -0.15);
-  for (const id of ['hills', 'water', 'streams']) map.setLayoutProperty(id, 'visibility', b === 'dark' || b === 'flat' ? 'visible' : 'none');
-  for (const id of ['district-fill', 'district-label']) map.setLayoutProperty(id, 'visibility', b === 'districts' ? 'visible' : 'none');
-  // Flat view drops the terrain and tilt for a clean straight-down map.
-  map.setTerrain(b === 'flat' ? null : { source: 'dem', exaggeration: 1 });
-  if (b === 'flat' && !flat()) map.easeTo({ pitch: 0, bearing: 0, duration: 600 });
-  saveHash();
+function setMode(m) { if (m !== 'normal') setTimeout(hud); S.mode = m; document.body.dataset.mode = m; for (const b of $('modes').children) b.setAttribute('aria-pressed', b.dataset.mode === m); saveHash(); }
+
+// ---------- map types
+const LIGHT = { bg: '#f1eee7', wood: '#c8dfbb', grass: '#dcead0', ice: '#ffffff', sand: '#efe6cf', farm: '#ebe9d6', park: '#a9d39a', urban: '#e5e1d8', water: '#9ccfe6', stream: '#8ec4de', case: '#cfc7b8', low: '#ffffff', mid: '#fff3c9', big: '#fbc766', shadow: '#6e7468', high: '#ffffff', label: '#33373d', halo: 'rgba(255,255,255,.92)' };
+const NIGHT = { bg: '#1b1f25', wood: '#1d2924', grass: '#1f2a26', ice: '#39424d', sand: '#25262a', farm: '#1e2328', park: '#23382b', urban: '#23272e', water: '#16364d', stream: '#23506e', case: '#14171b', low: '#363c45', mid: '#4c545f', big: '#7c6a45', shadow: '#050607', high: '#4a5058', label: '#e8e6df', halo: 'rgba(8,10,13,.88)' };
+const TYPES = {
+  map: { name: 'Map', look: LIGHT, land: true, roads: true, relief: 0.12, swatch: 'linear-gradient(125deg,#c8dfbb 0 34%,#fbc766 34% 40%,#f1eee7 40% 68%,#9ccfe6 68%)' },
+  sat: { name: 'Satellite', image: 'sat', tile: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/8/107/188' },
+  hybrid: { name: 'Hybrid', image: 'sat', roads: true, tile: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/13/3447/6037' },
+  terrain: { name: 'Terrain', look: LIGHT, land: true, roads: true, relief: 0.62, swatch: 'linear-gradient(150deg,#8fa886 0 18%,#dfe9d6 18% 36%,#9db08f 36% 52%,#fff 52% 66%,#b4c3a6 66%)' },
+  dark: { name: 'Dark', look: NIGHT, land: true, roads: true, relief: 0.5, swatch: 'linear-gradient(125deg,#1d2924 0 36%,#7c6a45 36% 40%,#1b1f25 40% 70%,#16364d 70%)' },
+  districts: { name: 'Districts', image: 'sat', faded: true, districts: true, swatch: 'conic-gradient(from 40deg,#5a4a2c 0 22%,#38485a 0 47%,#4a5a3c 0 72%,#5a3c48 0)' },
+  gsat: { name: 'Google Satellite', image: 'google', google: 'satellite', key: true, swatch: 'linear-gradient(140deg,#2f4a32,#7d7a58 60%,#d8dcdc)' },
+  gmap: { name: 'Google Map', image: 'google', google: 'roadmap', key: true, light: true, swatch: 'linear-gradient(125deg,#d4ecd0 0 40%,#fff 40% 55%,#a5d8ee 55%)' },
+  earth: { name: 'Google 3D', key: true, swatch: 'radial-gradient(circle at 50% 60%,#4d7f9c 0 38%,#12202c 40%)' },
+};
+function drawTypes() {
+  $('base').replaceChildren(...Object.entries(TYPES).filter(([, t]) => !t.key || prefs.key).map(([id, t]) => {
+    const b = btn('', () => setBase(id));
+    const i = el('i');
+    i.style.backgroundImage = t.tile ? `url(${t.tile})` : t.swatch;
+    b.append(i, t.name);
+    b.setAttribute('aria-pressed', S.base === id);
+    return b;
+  }));
+}
+let choice = 0;
+async function setBase(id) {
+  const mine = ++choice;
+  let t = TYPES[id];
+  if (!t || (t.key && !prefs.key)) { id = 'sat'; t = TYPES.sat; }
+  if (id === 'earth') return openEarth(() => mine === choice && !sim?.active);
+  earth.close();
+  if (t.google) {
+    try {
+      const url = await earth.tiles(prefs.key, t.google);
+      if (map.getLayer('google')) map.removeLayer('google');
+      if (map.getSource('google')) map.removeSource('google');
+      map.addSource('google', { type: 'raster', tiles: [url], tileSize: 256, maxzoom: 20, bounds: LIMIT, attribution: 'Map data © Google' });
+      map.addLayer({ id: 'google', type: 'raster', source: 'google' }, 'land');
+    } catch (e) { toast(`Google Maps: ${e.message}`); id = 'sat'; t = TYPES.sat; }
+  }
+  S.base = id;
+  const show = (on, ...ids) => ids.forEach((l) => map.getLayer(l) && map.setLayoutProperty(l, 'visibility', vis(on)));
+  const paint = (l, k, v) => map.setPaintProperty(l, k, v);
+  show(t.image === 'sat', 'sat'); show(t.image === 'google', 'google');
+  paint('sat', 'raster-saturation', t.faded ? -0.7 : 0); paint('sat', 'raster-brightness-max', t.faded ? 0.62 : 1);
+  show(!!t.land, 'land', 'parks', 'urban', 'water', 'streams'); show(!!t.relief, 'hills');
+  show(!!t.roads, 'road-case', 'roads'); show(!!t.roads && prefs.names, 'road-names', 'poi');
+  show(!!t.districts, 'district-fill', 'district-label'); show(prefs.names && !t.districts && !t.google, 'towns');
+  const p = t.look || { ...NIGHT, case: 'rgba(20,18,14,.55)', low: 'rgba(255,255,255,.62)', mid: 'rgba(255,240,200,.85)', big: '#ffcf70' };
+  if (t.look) {
+    paint('bg', 'background-color', p.bg);
+    paint('land', 'fill-color', ['match', ['get', 'class'], 'wood', p.wood, 'grass', p.grass, 'ice', p.ice, ['sand', 'rock'], p.sand, 'farmland', p.farm, p.grass]);
+    paint('parks', 'fill-color', p.park); paint('urban', 'fill-color', p.urban); paint('water', 'fill-color', p.water); paint('streams', 'line-color', p.stream);
+    paint('hills', 'hillshade-shadow-color', p.shadow); paint('hills', 'hillshade-highlight-color', p.high); paint('hills', 'hillshade-accent-color', p.shadow); paint('hills', 'hillshade-exaggeration', t.relief);
+  } else paint('bg', 'background-color', VOID);
+  paint('road-case', 'line-color', p.case);
+  paint('roads', 'line-color', ['match', ['get', 'class'], ['motorway', 'trunk'], p.big, ['primary', 'secondary'], p.mid, p.low]);
+  const light = !!t.light || t.look === LIGHT;
+  const ink = light ? { c: LIGHT.label, h: LIGHT.halo } : { c: '#f6f3ec', h: 'rgba(8,10,13,.85)' };
+  for (const l of ['towns', 'road-names', 'poi', ...Object.keys(LAYERS).filter((k) => LAYERS[k].icon)]) if (map.getLayer(l)) { paint(l, 'text-color', ink.c); paint(l, 'text-halo-color', ink.h); }
+  paint('border', 'line-color', light ? '#4a3b22' : '#fff6e6');
+  paint('district-lines', 'line-color', light ? '#5b5140' : '#fff');
+  paint('buildings', 'fill-extrusion-color', t.look === NIGHT ? '#3a4049' : light ? '#ddd6c8' : '#c9c3b6');
+  drawTypes(); saveHash();
+}
+function setTerrain() { map.setTerrain(prefs.terrain ? { source: 'dem', exaggeration: 1 } : null); }
+async function openEarth(wanted) {
+  const c = map.getCenter();
+  toast('Loading Google 3D');
+  try {
+    const opened = await earth.open($('earth'), prefs.key, { lat: c.lat, lon: c.lng, alt: map.queryTerrainElevation(c) || 0, range: Math.min(80000, 3.2e7 / 2 ** map.getZoom()), tilt: Math.max(45, map.getPitch()), heading: map.getBearing() }, wanted);
+    if (!opened) return;
+    S.base = 'earth'; drawTypes(); toast('Google 3D. Pick another map type to go back.');
+  } catch (e) { toast(e.message); setBase('sat'); }
+}
+addEventListener('google-key-refused', () => { toast('Google refused this key. Check Maps JavaScript API and billing.'); setBase('sat'); });
+
+// ---------- themes
+function applyTheme() {
+  const t = theme(); const root = document.documentElement; VOID = t.void;
+  const set = { solid: t.solid, ink: t.ink, text: t.text, muted: t.muted, accent: t.accent, void: t.void, 'on-accent': bright(t.accent) > 140 ? '#17130b' : '#ffffff', line: t.light ? 'rgba(0,0,0,.12)' : 'rgba(255,255,255,.09)', hover: t.light ? 'rgba(0,0,0,.055)' : 'rgba(255,255,255,.07)', bad: t.light ? '#b3261e' : '#ff8a75' };
+  for (const k in set) root.style.setProperty(`--${k}`, set[k]);
+  root.style.colorScheme = t.light ? 'light' : 'dark'; root.classList.toggle('light', !!t.light);
+  if (!map.getLayer('outside')) return;
+  map.setPaintProperty('outside', 'fill-color', VOID); map.setPaintProperty('border-glow', 'line-color', t.accent); map.setSky(VOID_SKY());
+  for (const [l, k] of [['selected', 'circle-stroke-color'], ['camera-groups', 'circle-color'], ['measure-dot', 'circle-stroke-color']]) if (map.getLayer(l)) map.setPaintProperty(l, k, t.accent);
+  if (S.base && !TYPES[S.base]?.look) map.setPaintProperty('bg', 'background-color', VOID);
 }
 const flat = () => map.getPitch() < 5;
 let pickedDistrict = null;
@@ -665,40 +812,69 @@ function focusDistrict(name) {
   if (pickedDistrict != null) map.setFeatureState({ source: 'districts', id: pickedDistrict }, { pick: false });
   pickedDistrict = d.fid;
   map.setFeatureState({ source: 'districts', id: d.fid }, { pick: true });
-  if (S.base !== 'districts') setBase('districts');
-  map.fitBounds([[d.box[0], d.box[1]], [d.box[2], d.box[3]]], { padding: 70, pitch: 0, duration: 1400 });
+    map.fitBounds([[d.box[0], d.box[1]], [d.box[2], d.box[3]]], { padding: innerWidth > 800 ? { left: 320, right: 380, top: 60, bottom: 110 } : 50, pitch: 0, duration: 1400 });
   const inside = (kind) => S.data[kind].filter((x) => x.lon >= d.box[0] && x.lon <= d.box[2] && x.lat >= d.box[1] && x.lat <= d.box[3] && d.polys.some((p) => inRing(x.lon, x.lat, p[0]))).length;
-  const card = $('card');
-  card.id = 'card';
-  const head = el('header');
-  const names = el('div');
-  names.append(el('span', 'kind', 'District'), el('h3', '', d.name));
-  const close = btn('', clear, 'icon');
-  close.innerHTML = '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
-  close.setAttribute('aria-label', 'Close');
-  head.append(names, close);
+  const f = FACTS[name] || {};
   const dl = el('dl');
-  const add = (k, v) => dl.append(el('dt', '', k), el('dd', '', String(v)));
-  add('Headquarters', d.hq || 'n/a');
-  add('Province', d.province);
-  add('Live cameras', inside('cameras'));
-  add('Incidents, 14 days', inside('incidents'));
-  add('River stations', inside('rivers'));
-  add('Air stations', inside('air'));
-  card.style.setProperty('--c', '#f0a63c');
-  card.replaceChildren(head, dl);
-  card.hidden = false;
+  const add = (k, v) => v && dl.append(el('dt', '', k), el('dd', '', String(v)));
+  add('Headquarters', d.hq); add('Province', PROVINCES[d.province] || d.province);
+  add('Area', f.area && `${num(f.area)} km²`); add('People (census)', f.people && num(f.people)); add('Density', f.area && f.people && `${num(f.people / f.area)} per km²`);
+  add('Live cameras', inside('cameras')); add('Incidents, 14 days', inside('incidents') || 'None'); add('River stations', inside('rivers')); add('Air stations', inside('air'));
+  const spots = SPOTS.filter((x) => x.district === name).sort((a, b) => b.rank - a.rank);
+  const box = el('div', 'near list');
+  box.append(el('h2', '', `Places to see (${spots.length})`), ...spots.map((x) => line(x.name, KINDS[x.cat], () => select('spots', x.id, true))));
+  const acts = el('div', 'acts');
+  acts.append(btn('Fly over it', () => startSim('heli', [d.lon, d.lat, 0]), 'main'), btn('Show districts', () => setBase('districts')));
   S.sel = null; mark();
+  panel('District', name, about(f.wiki || `${name} District`), weather(d), dl, acts, box);
+}
+const line = (a, b, go) => { const x = btn('', go); x.append(el('span', '', a), el('small', '', b || '')); return x; };
+
+// A side panel with any content. Shares its place with the details card.
+function panel(kind, title, ...nodes) {
+  closeCard();
+  $('wall').hidden = true;
+  if (innerWidth <= 800) openLayers(false);
+  const head = el('header'); const names = el('div');
+  names.append(...(kind ? [el('span', 'kind', kind)] : []), el('h3', '', title));
+  const close = btn('', clear, 'icon'); close.setAttribute('aria-label', 'Close'); close.innerHTML = X;
+  head.append(names, close);
+  $('card').replaceChildren(head, ...nodes.filter(Boolean));
+  $('card').hidden = false; $('card').scrollTop = 0;
+}
+const X = '<svg><use href="#i-x"/></svg>';
+
+// Photo and text from Wikipedia, fetched only when a place is opened.
+function about(title, fallback) {
+  const box = el('div'); if (fallback) box.append(el('p', '', fallback));
+  if (!title) return box;
+  fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`).then((r) => (r.ok ? r.json() : null)).then((d) => {
+    if (!d || d.type === 'disambiguation') return;
+    const out = [];
+    if (d.thumbnail) { const s = el('div', 'screen'); s.append(Object.assign(el('img'), { src: d.thumbnail.source.replace(/\/\d+px-/, '/640px-'), alt: d.title, onerror() { this.src = d.thumbnail.source; this.onerror = null; } })); out.push(s); }
+    out.push(el('p', '', d.extract || fallback || ''), el('p', 'note', `Text${d.thumbnail ? ' and photo' : ''}: Wikipedia, CC BY-SA`));
+    box.replaceChildren(...out);
+  }).catch(() => {});
+  return box;
+}
+const SKY = { 0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Cloudy', 45: 'Fog', 48: 'Freezing fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle', 61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers', 85: 'Snow showers', 86: 'Snow showers', 95: 'Thunderstorm', 96: 'Thunderstorm, hail', 99: 'Thunderstorm, hail' };
+function weather(p) {
+  const box = el('p', 'note', 'Loading weather');
+  fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat.toFixed(3)}&longitude=${p.lon.toFixed(3)}&current=temperature_2m,weather_code,wind_speed_10m,relative_humidity_2m&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=Asia%2FKathmandu&forecast_days=1`)
+    .then((r) => r.json()).then((d) => { const c = d.current; const y = d.daily; box.className = ''; box.replaceChildren(el('b', '', `${Math.round(c.temperature_2m)}°C, ${SKY[c.weather_code] || 'Mixed'}`), el('span', 'note', `  ${Math.round(y.temperature_2m_min[0])}° to ${Math.round(y.temperature_2m_max[0])}°, wind ${Math.round(c.wind_speed_10m)} km/h, sun ${y.sunrise[0].slice(11)} to ${y.sunset[0].slice(11)}`)); })
+    .catch(() => { box.textContent = 'Weather is not available right now'; });
+  return box;
 }
 // Fit the whole country into the space the panels leave free.
 function goHome(duration) {
   const wide = innerWidth > 800;
-  const cam = map.cameraForBounds(BOX, { padding: wide ? { left: 270, right: 24, top: 76, bottom: 100 } : { left: 12, right: 12, top: 70, bottom: 150 }, bearing: 0 });
+  const cam = map.cameraForBounds(BOX, { padding: wide ? { left: document.body.classList.contains('panel-open') ? 320 : 40, right: 40, top: 50, bottom: 110 } : { left: 12, right: 12, top: 70, bottom: 150 }, bearing: 0 });
   map.easeTo({ ...cam, pitch: 0, bearing: 0, duration });
 }
 function wall() {
   const w = $('wall');
   if (!w.hidden) { w.hidden = true; return; }
+  if (innerWidth <= 800) openLayers(false);
   const head = el('header');
   head.append(el('h2', '', 'All cameras'), btn('Close', wall));
   const ul = el('ul');
@@ -714,7 +890,7 @@ let hashTimer;
 function saveHash() {
   clearTimeout(hashTimer);
   hashTimer = setTimeout(() => {
-    if (riding()) return;
+    if (riding() || sim?.active || S.base === 'earth') return;
     const c = map.getCenter();
     const h = new URLSearchParams({ v: [c.lat.toFixed(5), c.lng.toFixed(5), map.getZoom().toFixed(2), Math.round(map.getPitch()), Math.round(map.getBearing())].join(), m: S.mode, b: S.base, l: Object.keys(S.on).filter((k) => S.on[k]).join('.') });
     if (S.sel) h.set('s', `${S.sel.kind}:${S.sel.id}`);
@@ -722,31 +898,162 @@ function saveHash() {
   }, 250);
 }
 $('modes').onclick = (e) => e.target.dataset.mode && setMode(e.target.dataset.mode);
-$('base').onclick = (e) => e.target.dataset.base && setBase(e.target.dataset.base);
-$('buildings').onchange = (e) => map.setLayoutProperty('buildings', 'visibility', e.target.checked ? 'visible' : 'none');
 $('tags').onchange = () => map.triggerRepaint();
+const switches = { terrain: setTerrain, buildings: () => map.setLayoutProperty('buildings', 'visibility', vis(prefs.buildings)), names: () => setBase(S.base) };
+for (const id in switches) { $(id).checked = prefs[id]; $(id).onchange = (e) => { prefs[id] = e.target.checked; keep(); switches[id](); }; }
 $('measure').onclick = () => setMeasure(!measuring);
 $('wall-open').onclick = wall;
 $('tour').onclick = () => { if (S.tour) return stopTour(); clear(); tour(); };
-$('tilt').onclick = () => map.easeTo({ pitch: flat() ? 60 : 0, bearing: flat() ? map.getBearing() : 0 });
-$('home').onclick = () => { stopTour(); clear(); goHome(1800); };
+$('tilt').onclick = () => map.easeTo({ pitch: flat() ? 60 : 0, bearing: flat() ? map.getBearing() : 0, duration: 700 });
+$('home').onclick = () => { stopTour(); clear(); goHome(1600); };
 $('share').onclick = async () => { saveHash(); await new Promise((r) => setTimeout(r, 300)); navigator.clipboard.writeText(location.href).then(() => toast('Link to this view copied'), () => toast('Copy the address from the address bar')); };
-$('menu').onclick = () => $('menu').setAttribute('aria-expanded', $('layers').classList.toggle('open'));
+function openLayers(on) { document.body.classList.toggle('panel-open', on); $('menu').setAttribute('aria-expanded', on); }
+$('menu').onclick = () => { const on = !document.body.classList.contains('panel-open'); if (on && innerWidth <= 800) clear(); openLayers(on); };
+openLayers(innerWidth > 800);
+
+// ---------- explore
+let filter = { cat: '', district: '' };
+$('explore').onclick = () => {
+  const list = el('div', 'near list'); const chips = el('div', 'chips');
+  const choose = el('select', 'field'); choose.setAttribute('aria-label', 'District');
+  choose.append(new Option('All 77 districts', ''), ...districts.map((d) => d.name).sort().map((n) => new Option(n, n))); choose.value = filter.district;
+  const render = () => {
+    const found = SPOTS.filter((x) => (!filter.cat || x.cat === filter.cat) && (!filter.district || x.district === filter.district)).sort((a, b) => b.rank - a.rank);
+    chips.replaceChildren(...['', ...Object.keys(KINDS).filter((k) => SPOTS.some((x) => x.cat === k && (!filter.district || x.district === filter.district)))].map((k) => { const b = btn(k ? KINDS[k] : 'All', () => { filter.cat = k; render(); }); b.setAttribute('aria-pressed', filter.cat === k); return b; }));
+    list.replaceChildren(el('h2', '', `${found.length} places`), ...(filter.district ? [line(`About ${filter.district}`, 'District', () => focusDistrict(filter.district))] : []), ...found.slice(0, 250).map((x) => line(x.name, filter.district ? KINDS[x.cat] : x.district, () => select('spots', x.id, true))));
+  };
+  choose.onchange = () => { filter = { cat: '', district: choose.value }; render(); };
+  S.sel = null; mark(); render();
+  panel('', 'Explore Nepal', choose, chips, list);
+  if (!S.on.spots) toggle('spots', true);
+};
+
+// ---------- radio
+let radioList = null; let tuned = null;
+const player = new Audio(); player.volume = Number(localStorage.getItem('nepal-live-volume') ?? 0.8); $('volume').value = player.volume;
+let radioHls = null;
+$('volume').oninput = (e) => { player.volume = +e.target.value; try { localStorage.setItem('nepal-live-volume', e.target.value); } catch { /* private window */ } };
+function tune(st) {
+  radioHls?.destroy(); radioHls = null; player.pause();
+  tuned = st; $('player').hidden = !st; document.querySelectorAll('[data-station]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.station === st?.id));
+  if (!st) { player.removeAttribute('src'); player.load(); return; }
+  $('player-name').textContent = `Tuning ${st.name}`;
+  const failed = () => { if (tuned === st) { $('player-name').textContent = `${st.name} is not answering`; } };
+  player.onplaying = () => { if (tuned === st) $('player-name').textContent = st.name; };
+  player.onerror = failed;
+  if (st.hls || /\.m3u8/.test(st.url)) import('./vendor/hls.min.mjs').then(({ default: Hls }) => { if (tuned !== st) return; radioHls = new Hls(); radioHls.on(Hls.Events.ERROR, (_, d) => d.fatal && failed()); radioHls.loadSource(st.url); radioHls.attachMedia(player); player.play().catch(() => {}); });
+  else { player.src = st.url; player.play().catch((e) => e.name !== 'AbortError' && failed()); }
+}
+$('player-stop').onclick = () => tune(null);
+$('radio').onclick = async () => {
+  const list = el('div', 'list'); const q = Object.assign(el('input', 'field'), { type: 'search', placeholder: 'Find a station' }); q.setAttribute('aria-label', 'Find a station');
+  S.sel = null; mark(); panel('', 'Nepali radio', q, list); list.append(el('p', 'note', 'Loading stations'));
+  try {
+    if (!radioList) { const r = await fetch('/api/radio'); const d = await r.json(); if (!r.ok) throw new Error(d.error); radioList = d.items; }
+    // A secure page may not play insecure streams.
+    const ok = radioList.filter((x) => location.protocol === 'http:' || x.url.startsWith('https:'));
+    const render = () => { const f = ok.filter((x) => `${x.name} ${x.place}`.toLowerCase().includes(q.value.trim().toLowerCase())); list.replaceChildren(el('h2', '', `${f.length} stations`), ...f.map((x) => { const b = line(x.name, x.place, () => tune(tuned?.id === x.id ? null : x)); b.dataset.station = x.id; b.setAttribute('aria-pressed', tuned?.id === x.id); return b; })); };
+    q.oninput = render; render();
+  } catch (e) { list.replaceChildren(el('p', 'note', `Radio list is not available: ${e.message}`)); }
+};
+
+// ---------- fly and ride
+async function getSim() {
+  if (sim) return sim;
+  const { createSim, VEHICLES, STARTS } = await import('./sim.js');
+  let hash0 = 0;
+  sim = createSim({ map, canvas: $('scene'), inNepal, toast, earth, soundOn: () => prefs.sound, place: (p) => districtAt(p) || '',
+    hud: (v) => {
+      $('g-speed').textContent = num(Math.abs(v.speed) * 3.6); $('g-height').textContent = num(v.height); $('g-alt').textContent = num(v.alt);
+      $('g-height-box').hidden = !v.spec.air; $('g-place').textContent = v.place; $('g-power').firstElementChild.style.transform = `scaleX(${v.power})`;
+      $('g-dir').textContent = v.next ? `Next ring ${(v.next.dist / 1000).toFixed(1)} km, ${compass((v.next.dir + 360) % 360)}` : `${num(v.heading)}° ${compass(v.heading)}`;
+    },
+    onExit: () => {
+      document.body.classList.remove('game'); for (const id of ['cockpit', 'cockpit-top', 'pads']) $(id).hidden = true;
+      map.setSky(VOID_SKY()); for (const l of ['asphalt', 'asphalt-line']) map.setLayoutProperty(l, 'visibility', 'none');
+      for (const k in LAYERS) toggle(k, S.on[k]); setBase(S.base); map.setPaintProperty('buildings', 'fill-extrusion-opacity', 0.75); map.setPixelRatio(ratio()); document.activeElement?.blur(); clearTimeout(hash0);
+    } });
+  sim.VEHICLES = VEHICLES; sim.STARTS = STARTS;
+  return sim;
+}
+async function startSim(kind, at, course) {
+  const g = await getSim(); const air = g.VEHICLES[kind].air;
+  stopTour(); if (measuring) setMeasure(false); clear(); held.clear(); $('wall').hidden = true;
+  document.body.classList.add('game'); for (const id of ['cockpit', 'cockpit-top', 'pads']) $(id).hidden = false;
+  if (!prefs.terrain) { prefs.terrain = true; $('terrain').checked = true; setTerrain(); }
+  map.setSky(DAY_SKY); map.setPaintProperty('buildings', 'fill-extrusion-opacity', 1);
+  // Brick, plaster and painted concrete, picked per building.
+  map.setPaintProperty('buildings', 'fill-extrusion-color', ['match', ['%', ['to-number', ['id'], 0], 7], 0, '#b9785a', 1, '#d9c7a8', 2, '#c9a58a', 3, '#e4ddd0', 4, '#a9b8bd', 5, '#d8b98a', '#c4b8aa']); map.setLayoutProperty('buildings', 'visibility', 'visible');
+  if (!air) { for (const l of ['asphalt', 'asphalt-line']) map.setLayoutProperty(l, 'visibility', 'visible'); for (const l of ['road-case', 'roads', 'road-names']) map.setLayoutProperty(l, 'visibility', 'none'); }
+  for (const k in LAYERS) for (const id of [k, ...(EXTRA[k] || [])]) if (map.getLayer(id) && (k !== 'spots' || !air)) map.setLayoutProperty(id, 'visibility', 'none');
+  $('cockpit-keys').replaceChildren(...g.keys(kind).concat([['C', 'camera'], ['P', 'pause']]).flatMap(([k, t]) => [el('b', '', k), ` ${t}`]));
+  const [, up, low] = $('buttons').children; up.hidden = !air; up.textContent = kind === 'heli' ? 'Climb' : 'Power +'; low.textContent = !air ? 'Brake' : kind === 'heli' ? 'Descend' : 'Power -';
+  document.activeElement?.blur();
+  g.start(kind, at, course);
+}
+async function chooser(air) {
+  const g = await getSim(); const kinds = Object.entries(g.VEHICLES).filter(([, v]) => !!v.air === air); let kind = kinds[0][0];
+  const pick = el('div', 'pick'); const places = el('div', 'list');
+  const drawKinds = () => pick.replaceChildren(...kinds.map(([id, v]) => { const b = btn('', () => { kind = id; drawKinds(); }); b.append(el('b', '', v.name), el('span', '', v.text)); b.setAttribute('aria-pressed', kind === id); return b; }));
+  drawKinds();
+  const c = map.getCenter(); const here = { lon: c.lng, lat: c.lat };
+  places.append(el('h2', '', 'Start from'), ...(inNepal(here) ? [line('Where the map is now', districtAt(here), () => startSim(kind, [c.lng, c.lat, map.getBearing()]))] : []), ...g.STARTS[air ? 'air' : 'road'].map(([n, ...at]) => line(n, '', () => startSim(kind, at))));
+  const best = localStorage.getItem('nepal-live-everest');
+  const race = air && line('Everest run: 7 rings from Lukla to the summit', best ? `Best ${(+best).toFixed(0)} s` : 'Race', () => startSim(kind, null, true));
+  if (race) { const h = el('h2', '', 'Challenge'); places.append(h, race); }
+  S.sel = null; mark(); panel('', air ? 'Fly over Nepal' : 'Ride through Nepal', pick, places);
+}
+$('fly').onclick = () => chooser(true);
+$('ride').onclick = () => chooser(false);
+$('cockpit-exit').onclick = () => sim?.stop();
+$('cockpit-cam').onclick = () => { sim?.camera(); $('cockpit-cam').blur(); };
+const stick = $('stick');
+stick.onpointerdown = (e) => { stick.setPointerCapture(e.pointerId); stick.onpointermove(e); };
+stick.onpointermove = (e) => { if (!stick.hasPointerCapture(e.pointerId) || !sim) return; const b = stick.getBoundingClientRect(); let x = (e.clientX - b.left - 64) / 46; let y = (e.clientY - b.top - 64) / 46; const l = Math.max(1, Math.hypot(x, y)); x /= l; y /= l; sim.touch.x = x; sim.touch.y = y; stick.firstElementChild.style.transform = `translate(${x * 40}px, ${y * 40}px)`; };
+stick.onpointerup = stick.onpointercancel = () => { if (sim) sim.touch.x = sim.touch.y = 0; stick.firstElementChild.style.transform = ''; };
+for (const b of $('buttons').children) { b.onpointerdown = () => { if (sim) sim.touch[b.dataset.t] = true; }; b.onpointerup = b.onpointercancel = b.onpointerleave = () => { if (sim) sim.touch[b.dataset.t] = false; }; }
+
+// ---------- settings
+function settings() {
+  const themes = el('div', 'themes');
+  const drawThemes = () => themes.replaceChildren(...Object.entries(THEMES).map(([n, t]) => { const b = btn('', () => { prefs.theme = n; prefs.accent = ''; keep(); applyTheme(); drawThemes(); color.value = theme().accent; }); const i = el('i'); i.style.background = t.solid; i.style.setProperty('--dot', t.accent); b.append(i, n); b.setAttribute('aria-pressed', prefs.theme === n); return b; }));
+  const row = (label, input) => { const l = el('label', 'row'); l.append(el('span', '', label), input); return l; };
+  const color = Object.assign(el('input'), { type: 'color', value: theme().accent, oninput() { prefs.accent = this.value; keep(); applyTheme(); } });
+  const speed = Object.assign(el('input'), { type: 'range', min: 0.4, max: 2.5, step: 0.1, value: prefs.speed, oninput() { prefs.speed = +this.value; keep(); map.scrollZoom.setWheelZoomRate(prefs.speed / 260); } });
+  const quality = el('select'); quality.append(new Option('Fast', 'fast'), new Option('Balanced', 'balanced'), new Option('Sharp', 'sharp')); quality.value = prefs.quality; quality.onchange = () => { prefs.quality = quality.value; keep(); map.setPixelRatio(ratio()); };
+  const sound = Object.assign(el('input'), { type: 'checkbox', checked: prefs.sound, onchange() { prefs.sound = this.checked; keep(); } }); sound.setAttribute('role', 'switch');
+  const key = Object.assign(el('input', 'field'), { type: 'password', placeholder: 'Google Maps API key', value: prefs.key, autocomplete: 'off', spellcheck: false }); key.setAttribute('aria-label', 'Google Maps API key');
+  const acts = el('div', 'acts');
+  acts.append(btn('Save key', () => { prefs.key = key.value.trim(); keep(); drawTypes(); toast(prefs.key ? 'Saved in this browser. New map types are ready.' : 'Key removed'); openLayers(innerWidth > 800); if (!prefs.key && TYPES[S.base]?.key) setBase('sat'); }, 'main'), btn('Remove', () => { key.value = ''; acts.firstElementChild.click(); }));
+  const keys = el('dl', 'keys');
+  for (const [k, t] of [['W A S D', 'Move'], ['Q  E', 'Turn'], ['R  F', 'Tilt'], ['Z  X', 'Zoom out, in'], ['Shift', 'Faster'], ['Right or middle drag', 'Turn and tilt'], ['T', '2D or 3D'], ['0', 'All of Nepal'], ['1 to 5', 'Camera effects'], ['M', 'Measure'], ['/', 'Search'], ['Esc', 'Close']]) keys.append(el('dt', '', k), el('dd', '', t));
+  drawThemes(); S.sel = null; mark();
+  panel('', 'Settings', el('h2', '', 'Colours'), themes, row('Accent colour', color), el('h2', '', 'Controls'), row('Movement speed', speed), row('Picture quality', quality), row('Engine sounds', sound),
+    el('h2', '', 'Google 3D Earth (optional)'), el('p', 'note', 'Adds Google Satellite, Google Map and photorealistic 3D. You need your own key with Maps JavaScript API, Map Tiles API and billing turned on. Google may charge you for use. The key stays in this browser; limit it to this website in Google Cloud.'), key, acts,
+    el('h2', '', 'Keyboard and mouse'), keys);
+}
+$('settings').onclick = settings;
+
 addEventListener('keydown', (e) => {
-  if (e.target.matches?.('input')) return;
-  if (e.key === 'Escape') { if (measuring) setMeasure(false); else if (!$('wall').hidden) wall(); else if (S.tour) stopTour(); else if (S.follow) stopFollow(); else clear(); }
-  if (e.key === '/') { e.preventDefault(); $('q').focus(); }
-  if (e.key === 'm') $('measure').click();
-  const m = $('modes').children[e.key - 1];
-  if (m) setMode(m.dataset.mode);
+  if (e.target.matches?.('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey || sim?.active) return;
+  const k = e.key.toLowerCase();
+  if ('wasdqerfzx+-='.includes(k) || k.startsWith('arrow') || k === 'shift') { held.add(k); if (k.startsWith('arrow')) e.preventDefault(); return; }
+  if (k === 'escape') { if (measuring) setMeasure(false); else if (!$('wall').hidden) wall(); else if (S.tour) stopTour(); else if (S.follow) stopFollow(); else clear(); }
+  else if (k === '/') { e.preventDefault(); $('q').focus(); }
+  else if (k === 'm') $('measure').click();
+  else if (k === 't') $('tilt').click();
+  else if (k === '0') $('home').click();
+  else if ($('modes').children[k - 1]) setMode($('modes').children[k - 1].dataset.mode);
 });
+addEventListener('keyup', (e) => held.delete(e.key.toLowerCase()));
+addEventListener('blur', () => held.clear());
 
 map.on('dblclick', (e) => { if (measuring) { e.preventDefault(); setMeasure(false); } });
 map.on('click', (e) => {
   if (measuring) { addMeasurePoint(e.lngLat.lng, e.lngLat.lat); return; }
   const ids = Object.keys(LAYERS).concat('camera-groups').filter((id) => map.getLayer(id));
   const around = [[e.point.x - 7, e.point.y - 7], [e.point.x + 7, e.point.y + 7]];
-  const order = ['planes', 'cameras', 'camera-groups', 'satellites', 'quakes', 'incidents', 'air', 'rivers', 'places'];
+  const order = ['planes', 'cameras', 'camera-groups', 'satellites', 'quakes', 'incidents', 'air', 'rivers', 'spots', 'places'];
   if (e.originalEvent._district) return;
   const f = map.queryRenderedFeatures(around, { layers: ids }).sort((a, b) => order.indexOf(a.layer.id) - order.indexOf(b.layer.id))[0];
   if (!f) return;
@@ -758,20 +1065,39 @@ let hoverDistrict = null;
 map.on('mousemove', 'district-fill', (e) => { if (hoverDistrict != null) map.setFeatureState({ source: 'districts', id: hoverDistrict }, { hover: false }); hoverDistrict = e.features[0].id; map.setFeatureState({ source: 'districts', id: hoverDistrict }, { hover: true }); });
 map.on('mouseleave', 'district-fill', () => { if (hoverDistrict != null) map.setFeatureState({ source: 'districts', id: hoverDistrict }, { hover: false }); hoverDistrict = null; });
 map.on('click', 'district-fill', (e) => { if (!measuring && !map.queryRenderedFeatures(e.point, { layers: Object.keys(LAYERS).filter((id) => map.getLayer(id) && S.on[id]) }).length) { e.originalEvent._district = true; focusDistrict(e.features[0].properties.name); } });
-map.on('mousemove', (e) => { if (measuring) return; map.getCanvas().style.cursor = map.queryRenderedFeatures(e.point, { layers: Object.keys(LAYERS).concat('camera-groups', 'district-fill').filter((id) => map.getLayer(id)) }).length ? 'pointer' : ''; });
+let hoverAt = null; let hoverT = 0;
+map.on('mousemove', (e) => {
+  hoverAt = e.point;
+  if (measuring || map.isMoving() || performance.now() - hoverT < 70) return;
+  hoverT = performance.now();
+  const over = map.queryRenderedFeatures(hoverAt, { layers: Object.keys(LAYERS).filter((id) => S.on[id]).concat('camera-groups', ...(S.base === 'districts' ? ['district-fill'] : [])).filter((id) => map.getLayer(id)) }).length;
+  map.getCanvas().style.cursor = over ? 'pointer' : '';
+});
+// Middle mouse button turns and tilts, like Google Earth.
+map.getCanvasContainer().addEventListener('mousedown', (e) => {
+  if (e.button !== 1 || sim?.active) return;
+  e.preventDefault(); stopTour(); stopFollow();
+  let [px, py] = [e.clientX, e.clientY];
+  const go = (m) => { map.jumpTo({ bearing: map.getBearing() + (m.clientX - px) * 0.32, pitch: Math.max(0, Math.min(85, map.getPitch() - (m.clientY - py) * 0.28)) }); [px, py] = [m.clientX, m.clientY]; };
+  const end = () => { removeEventListener('mousemove', go); removeEventListener('mouseup', end); };
+  addEventListener('mousemove', go); addEventListener('mouseup', end);
+});
 for (const ev of ['mousedown', 'touchstart', 'wheel']) map.on(ev, () => { stopTour(); if (S.follow) stopFollow(); });
 map.on('render', drawBoxes);
-map.on('move', hud);
+let hudAt = 0;
+map.on('move', () => { if (S.mode === 'normal' || performance.now() - hudAt < 120) return; hudAt = performance.now(); hud(); });
 map.on('moveend', saveHash);
 map.on('pitchend', () => { $('tilt').textContent = flat() ? '3D' : '2D'; });
 map.on('error', (e) => console.warn(e.error?.message || e));
 
 map.once('style.load', () => {
   S.data.places = PLACES;
+  S.data.spots = SPOTS;
   addLayers();
   const mode = hash.get('m');
   setMode([...$('modes').children].some((b) => b.dataset.mode === mode) ? mode : 'normal');
-  setBase(['dark', 'flat', 'districts'].includes(hash.get('b')) ? hash.get('b') : 'sat');
+  applyTheme(); setTerrain(); switches.buildings();
+  setBase(TYPES[hash.get('b')] && hash.get('b') !== 'earth' ? hash.get('b') : 'sat');
   if (hash.has('l')) { const l = hash.get('l').split('.'); for (const k in LAYERS) toggle(k, l.includes(k)); }
   drawPanel(); hud();
   if (!hash.has('v')) goHome(0);
@@ -781,6 +1107,7 @@ map.once('style.load', () => {
   setInterval(() => {
     $('clock').textContent = `${nepal(Date.now(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })} NPT`;
     if (document.hidden) return;
+    if (sim?.active) return;
     if (S.on.planes && !riding()) draw('planes');
     if (S.data.satellites.length && (S.on.satellites || S.sel?.kind === 'satellites')) { track(); draw('satellites'); }
     if (S.sel?.kind === 'planes' || S.sel?.kind === 'satellites') { if (!riding()) mark(); refreshCard(); }

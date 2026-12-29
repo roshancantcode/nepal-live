@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { plane, river, air } from './api.mjs';
+import { plane, river, air, stations } from './feeds.mjs';
 import { allowed, rewrite } from './cameras.mjs';
 const now = Date.now();
 assert.strictEqual(plane({ hex: 'x', lat: 999 }, now), null);
@@ -11,4 +11,5 @@ assert.strictEqual(allowed('https://r5---sn-x.googlevideo.com/x').hostname.endsW
 for (const bad of ['https://evil.com/x', 'http://127.0.0.1/', 'https://googlevideo.com.evil.com/']) assert.throws(() => allowed(bad));
 assert.match(rewrite('#tag\nseg1.ts', 'https://r5.googlevideo.com/a/'), /\/api\/segment\?u=/);
 assert.match(rewrite('#EXT-X-MEDIA:URI="audio.m3u8"', 'https://r5.googlevideo.com/a/'), /URI="\/api\/segment/);
+assert.strictEqual(stations([{ url_resolved: 'https://a/1', name: ' A  FM ' }, { url_resolved: 'https://a/1', name: 'B' }, { url_resolved: 'javascript:x', name: 'C' }]).length, 1);
 console.log('ok');

@@ -1,89 +1,90 @@
 # Nepal Live
 
-An all-seeing map of Nepal in your browser. Public cameras, live aircraft, earthquakes,
-river levels, air quality, disaster incidents and satellites, on 3D Himalayan terrain,
-with everything outside the border masked away.
+A live 3D map of Nepal. See public cameras, flights, earthquakes and rivers, explore 600+ places
+in all 77 districts, then fly over the Himalaya or ride a Bullet through real streets.
 
-Runs entirely on your own PC. No account, no API keys, no tracking.
+**Open it: [nepal-live.pages.dev](https://nepal-live.pages.dev)**. Nothing to install.
 
-**Try it now: [nepal-live.pages.dev](https://nepal-live.pages.dev)**. Nothing to install. The hosted version shows
-camera snapshots; run it on your own PC for live video.
+## Explore
 
-## What it shows
+- **637 tourist places** in every district: temples, monasteries, heritage, lakes, waterfalls, parks, caves, treks and peaks. Each has live weather, driving distance from Kathmandu, and photos and history where Wikipedia has them.
+- **District pages** with facts, weather, and places to see.
+- **Map types:** Map, Satellite, Hybrid, Terrain, Dark and Districts, all with 3D terrain and buildings.
+- **Measure** straight distance and real driving distance and time.
+- **Nepali radio:** about 150 stations that keep playing while you explore, fly or ride.
 
-| Layer | Source | Updates |
+## Live layers
+
+| Layer | Source | Refresh |
 |---|---|---|
-| **Cameras** | ~20 public YouTube live streams (Everest, Lukla, Annapurna, Kathmandu, Manang) | every few min |
-| **Aircraft** | adsb.lol, ADS-B exchange fallback | ~8 s |
-| **Earthquakes** | USGS, last 90 days | 2 min |
-| **River levels** | BIPAD Portal / DHM (government) | 10 min |
-| **Air quality** | BIPAD Portal pollution stations | 10 min |
-| **Incidents** | BIPAD Portal (fire, landslide, flood...) | 10 min |
-| **Satellites** | SatNOGS orbital elements, propagated live with satellite.js | 6 h |
+| Cameras | 20 public streams, mostly Webcam Nepal | snapshots online, live video on your PC |
+| Aircraft | adsb.lol, community receivers | 30 s online, 10 s on your PC |
+| Earthquakes | USGS, last 90 days | 2 min |
+| Incidents, rivers, air quality | BIPAD Portal, Government of Nepal | 10 min |
+| Satellites | SatNOGS orbits, computed in your browser | 6 h |
 
-Only data inside Nepal's borders is shown (satellites pass over, so they are kept).
+## Fly and ride
 
-## Features
+Pick a **Twin Otter**, **airliner** or **helicopter**, or ride a **Bullet**. Start from Kathmandu, Lukla, Everest, Pokhara
+and more, or from wherever the map is. The **Everest run** is a race through 7 rings.
 
-- **3D terrain** of the whole Himalaya, with real elevation and sky.
-- **Click-to-track** any aircraft or satellite: the camera locks on and draws its trail.
-- **Ride along / Cockpit**: fly behind a plane over the real landscape, with its route and operator.
-- **Live camera playback** inside the app: click a camera to watch its stream, no YouTube redirect.
-- **Map views**: Satellite, Dark, Flat (no terrain, straight-down), and a Districts view that outlines all 77 districts.
-- **Districts**: click or search any district to zoom to it and see its live cameras, incidents and stations.
-- **Measure**: click points to get straight-line distance and the real driving distance and time by road.
-- **View modes**: Normal, CRT, Night vision, Thermal, Noir.
-- **Replay** the last 14 days of incidents and quakes on a timeline.
-- **Search** places, flights, cameras, districts or coordinates.
-- **Tag everything in view** for a tactical heads-up look.
-- **Guided tour** of the country, and **shareable links** that save your exact view.
-- Works on phones.
+| | Plane | Helicopter | Bullet |
+|---|---|---|---|
+| W / S | nose down / up | forward / back | throttle / brake |
+| A / D | bank | turn | steer |
+| Shift / Space | power up / down | climb / descend | Space brakes |
+| F | boost | boost | boost |
 
-## Run it
+C changes the camera, P pauses, H is the horn, Esc exits. Phones get a touch stick.
+Let go of the handlebars and the Bullet follows the road.
 
-Needs [Node.js](https://nodejs.org) 18+, and [yt-dlp](https://github.com/yt-dlp/yt-dlp) on your PATH for the cameras.
+## Map controls
+
+W A S D move, Q E turn, R F tilt, Z X zoom, Shift goes faster. Right-drag or middle-drag turns and tilts.
+T switches 2D and 3D, 0 shows all of Nepal, M measures, / searches.
+
+**Settings** has five colour themes, your own accent colour, speed, picture quality and sound.
+
+## Google 3D (optional)
+
+Add your own Google Maps key in Settings for Google Satellite, Google Map and photorealistic 3D. The key needs
+Maps JavaScript API, Map Tiles API and billing. Google may charge for use. It is stored only in your browser;
+restrict it to your website in Google Cloud.
+
+## Run it on your PC
+
+Adds live camera video. Needs [Node.js](https://nodejs.org) 20+ and [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
 ```powershell
+winget install yt-dlp.yt-dlp
+git clone https://github.com/roshancantcode/nepal-live.git
+cd nepal-live
 node server.mjs
 ```
 
-Then open **http://localhost:4710**. That is all; there is no build step and nothing to install.
+Then open http://localhost:4710. There is no build step.
 
-Cameras still need yt-dlp. Everything else works without it. On Windows, `winget install yt-dlp.yt-dlp`.
-
-## How it works
-
-`server.mjs` is a small Node server with no dependencies. It serves the page from `public/`
-and proxies the live feeds so your browser never talks to third parties directly. For cameras
-it runs yt-dlp to find the current stream, then relays the video through itself. The relay only
-accepts requests from localhost and only forwards to the camera hosts, never anywhere else.
-
-The frontend is plain JavaScript with [MapLibre GL](https://maplibre.org) and
-[satellite.js](https://github.com/shashwatak/satellite-js), both bundled in `public/vendor`.
+## Code
 
 ```
-server.mjs        the server and the camera relay
-api.mjs           every live feed, reduced to map-ready points
-cameras.mjs       finds and relays the YouTube live streams
-cameras.json      the camera list — add one with a single line
-public/app.js     the whole map and interface
-public/data/      Nepal outline, districts, peaks and airports
+feeds.mjs            every live feed, shared by both versions
+server.mjs           local server; api.mjs caches, cameras.mjs relays video
+functions/api/       the same API on Cloudflare Pages
+public/app.js        the map and interface
+public/sim.js        flying and riding
+public/models.js     the vehicles
+public/data/         places, districts and borders
 ```
 
-## On traffic
+Run the checks with `node test.mjs`.
 
-There is no free live traffic feed for Nepal (Google and TomTom need paid keys, OpenStreetMap carries none),
-so Nepal Live shows the road network and real driving distances, but not live congestion.
+## Good to know
 
-## About the cameras
+- Some positions are the centre of an area, not the exact spot. The page says so.
+- There is no free live traffic feed for Nepal, so traffic is not shown.
+- Aircraft appear only where volunteers run receivers.
+- The simulator is a game, not for real navigation. Neither is the map.
+- Every camera is one its owner chose to make public. Please do not add private or unsecured cameras.
+- Your browser loads maps, Wikipedia text, weather and radio directly from those services.
 
-Every camera here is a stream whose owner **chose** to make public. This project does **not**
-index unsecured private CCTV. Please keep it that way.
-
-## Credits
-
-Map imagery © Esri and OpenStreetMap contributors. Terrain by Mapzen / AWS. Flight data from
-adsb.lol. Road routing from the OSRM demo server. Hazard, river and air data from Nepal's BIPAD Portal. Earthquakes from USGS.
-Cameras by their respective streamers, mostly the Webcam Nepal network.
-
-Not affiliated with any of these. For personal, non-commercial use.
+Data and licences are listed in [DATA_SOURCES.md](DATA_SOURCES.md).

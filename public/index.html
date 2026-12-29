@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="referrer" content="no-referrer">
+<meta name="description" content="A live 3D map of Nepal: cameras, flights, earthquakes, rivers and radio. Fly over the Himalaya or ride a Bullet through any street.">
 <title>Nepal Live</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
@@ -11,51 +11,98 @@
 </head>
 <body data-mode="normal">
 <div id="map"></div>
-<canvas id="boxes" aria-hidden="true"></canvas>
+<div id="earth" hidden></div>
+<canvas id="scene" hidden aria-hidden="true"></canvas>
+<canvas id="boxes" hidden aria-hidden="true"></canvas>
 <div id="scan" aria-hidden="true"></div>
 <div id="cross" aria-hidden="true"></div>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute">
   <filter id="nvg" color-interpolation-filters="sRGB"><feColorMatrix values=".05 .1 .03 0 0  .5 .9 .25 0 .02  .1 .2 .06 0 .01  0 0 0 1 0"/></filter>
   <filter id="flir" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values=".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0"/>
     <feComponentTransfer><feFuncR type="table" tableValues=".03 .28 .72 .96 1 1"/><feFuncG type="table" tableValues=".02 .05 .16 .5 .83 1"/><feFuncB type="table" tableValues=".16 .45 .42 .14 .25 .9"/></feComponentTransfer></filter>
+  <symbol id="i-pin" viewBox="0 0 20 20"><path d="M10 1a7 7 0 0 0-7 7c0 5 7 11 7 11s7-6 7-11a7 7 0 0 0-7-7zm0 4.4a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2z"/></symbol>
+  <symbol id="i-fly" viewBox="0 0 20 20"><path d="M10 1.5c.8 0 1.3 1 1.3 2.5v3.5l7 4.2v1.8l-7-2v3.7l2.2 1.6v1.4L10 17.3l-3.5.9v-1.4l2.2-1.6v-3.7l-7 2v-1.8l7-4.2V4c0-1.5.5-2.5 1.3-2.5z"/></symbol>
+  <symbol id="i-ride" viewBox="0 0 20 20"><path d="M4.5 10a3.7 3.7 0 1 0 0 7.4 3.7 3.7 0 0 0 0-7.4zm0 2a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4zM15.5 10a3.7 3.7 0 1 0 0 7.4 3.7 3.7 0 0 0 0-7.4zm0 2a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4zM11 4h2.8l.7 1.8L16.3 10l-1.7.6-1-2.6-3 5.7H7.8L6 9.5 3 8.6V7h6l2.8-.6-.3-.7H11z"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 20 20"><path d="M2.5 5h9A1.5 1.5 0 0 1 13 6.5v1.7l5-2.7v9l-5-2.7v1.7a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 1 13.5v-7A1.5 1.5 0 0 1 2.5 5z"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 20 20"><path d="M15.7 1.5 6.9 5H16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7c0-.9.5-1.6 1.3-1.9L15 .1zM7 9a3.2 3.2 0 1 0 0 6.4A3.2 3.2 0 0 0 7 9zm5 .5v1.6h4V9.5zm0 3.2v1.6h4v-1.6z"/></symbol>
+  <symbol id="i-rule" viewBox="0 0 20 20"><path d="M13.7 1 19 6.3 6.3 19 1 13.7zM5 11.8l1.8 1.8 1-1L6 10.8zm2.8-2.8 2.6 2.6 1-1L8.8 8zm2.8-2.8 1.8 1.8 1-1-1.8-1.8z"/></symbol>
+  <symbol id="i-tour" viewBox="0 0 20 20"><path d="M10 1a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm4.7 4.3-2.8 6.6-6.6 2.8 2.8-6.6zM10 8.9a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></symbol>
+  <symbol id="i-set" viewBox="0 0 20 20"><path d="M2 4.2h8.3a2.7 2.7 0 0 1 5.2 0H18v1.8h-2.5a2.7 2.7 0 0 1-5.2 0H2zM2 14h2.5a2.7 2.7 0 0 1 5.2 0H18v1.8H9.7a2.7 2.7 0 0 1-5.2 0H2z"/></symbol>
+  <symbol id="i-x" viewBox="0 0 20 20"><path d="m5.3 4 4.7 4.7L14.7 4 16 5.3 11.3 10l4.7 4.7-1.3 1.3-4.7-4.7L5.3 16 4 14.7 8.7 10 4 5.3z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 20 20"><path d="M5 2.5 17 10 5 17.5z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 20 20"><path d="M4 4h12v12H4z"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 20 20"><path d="m10 2 8.5 4.7L10 11.4 1.5 6.7zM3.7 9.8 10 13.3l6.3-3.5 2.2 1.2L10 15.7 1.5 11z"/></symbol>
 </svg>
 
-<header id="top" class="panel">
-  <button id="menu" class="icon" aria-label="Layers" aria-expanded="false" aria-controls="layers"><svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
-  <h1>Nepal Live</h1>
-  <div id="search">
-    <input id="q" type="search" placeholder="Search a place, flight, camera or coordinates" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="results" aria-label="Search">
+<header id="top">
+  <div id="search" class="panel">
+    <button id="menu" class="icon" aria-label="Map and layers" title="Map and layers" aria-expanded="true" aria-controls="layers"><svg><use href="#i-layers"/></svg></button>
+    <input id="q" type="search" placeholder="Search Nepal" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="results" aria-label="Search a place, flight, camera, district or coordinates">
+    <kbd aria-hidden="true">/</kbd>
     <ul id="results" role="listbox" hidden></ul>
   </div>
-  <time id="clock" class="mono"></time>
 </header>
+<time id="clock"></time>
 
-<aside id="layers" class="panel" aria-label="Layers">
-  <h2>Layers</h2>
+<aside id="layers" class="panel" aria-label="Map and layers">
+  <h2>Map type</h2>
+  <div id="base"></div>
+  <label class="row"><span>3D terrain</span><input type="checkbox" role="switch" id="terrain"></label>
+  <label class="row"><span>3D buildings</span><input type="checkbox" role="switch" id="buildings"></label>
+  <label class="row"><span>Place names</span><input type="checkbox" role="switch" id="names"></label>
+  <h2>Live layers</h2>
   <ul id="layer-list"></ul>
-  <h2>Map</h2>
-  <div class="seg wrap" id="base"><button data-base="sat">Satellite</button><button data-base="dark">Dark</button><button data-base="flat">Flat</button><button data-base="districts">Districts</button></div>
-  <label class="row"><span>3D buildings</span><input type="checkbox" role="switch" id="buildings" checked></label>
-  <label class="row"><span>Tag everything in view</span><input type="checkbox" role="switch" id="tags"></label>
+  <div class="replay" hidden>
+    <button id="play" class="icon" aria-label="Replay the last 14 days"><svg><use href="#i-play"/></svg></button>
+    <input id="day" type="range" min="0" max="14" value="14" aria-label="Day to show">
+    <span id="day-text">All days</span>
+  </div>
   <details><summary>Latest events</summary><ul id="feed"></ul></details>
+  <details><summary>Camera effects</summary>
+    <div id="modes"><button data-mode="normal">Normal</button><button data-mode="crt">CRT</button><button data-mode="nvg">Night</button><button data-mode="flir">Thermal</button><button data-mode="noir">Noir</button></div>
+    <label class="row"><span>Tag everything in view</span><input type="checkbox" role="switch" id="tags"></label>
+  </details>
 </aside>
 
 <section id="card" class="panel" aria-live="polite" hidden></section>
 <section id="wall" class="panel" aria-label="All cameras" hidden></section>
 
-<footer id="bar">
-  <div id="hud" class="mono"></div>
-  <div class="panel tools" role="toolbar" aria-label="Views">
-    <div class="seg" id="modes"><button data-mode="normal">Normal</button><button data-mode="crt">CRT</button><button data-mode="nvg">Night</button><button data-mode="flir">Thermal</button><button data-mode="noir">Noir</button></div>
-    <span class="gap"></span>
-    <button id="measure">Measure</button><button id="wall-open">Cameras</button><button id="tour">Tour</button><button id="tilt">2D</button><button id="home">Reset</button><button id="share">Share</button>
-  </div>
-  <div class="panel replay">
-    <button id="play" class="icon" aria-label="Replay the last 14 days"><svg viewBox="0 0 16 16"><path d="M5 3l8 5-8 5z" fill="currentColor"/></svg></button>
-    <input id="day" type="range" min="0" max="14" value="14" aria-label="Day to show">
-    <span id="day-text" class="mono">All days</span>
-  </div>
-</footer>
+<nav id="dock" class="panel" aria-label="Tools">
+  <button id="explore"><svg><use href="#i-pin"/></svg><span>Explore</span></button>
+  <button id="fly"><svg><use href="#i-fly"/></svg><span>Fly</span></button>
+  <button id="ride"><svg><use href="#i-ride"/></svg><span>Ride</span></button>
+  <button id="wall-open"><svg><use href="#i-cam"/></svg><span>Cameras</span></button>
+  <button id="radio"><svg><use href="#i-radio"/></svg><span>Radio</span></button>
+  <button id="measure"><svg><use href="#i-rule"/></svg><span>Measure</span></button>
+  <button id="tour"><svg><use href="#i-tour"/></svg><span>Tour</span></button>
+  <button id="settings"><svg><use href="#i-set"/></svg><span>Settings</span></button>
+</nav>
+<div id="corner" class="panel">
+  <button id="tilt" title="Tilt the map (T)">3D</button>
+  <button id="home" title="Show all of Nepal (0)">Nepal</button>
+  <button id="share" title="Copy a link to this view">Share</button>
+</div>
+<div id="player" class="panel" hidden>
+  <button id="player-stop" class="icon" aria-label="Stop radio"><svg><use href="#i-stop"/></svg></button>
+  <span id="player-name"></span>
+  <input id="volume" type="range" min="0" max="1" step="0.05" value="0.8" aria-label="Radio volume">
+</div>
+
+<section id="cockpit" hidden aria-label="Driving display">
+  <div class="gauge"><b id="g-speed">0</b><span>km/h</span></div>
+  <div class="gauge" id="g-height-box"><b id="g-height">0</b><span>m above ground</span></div>
+  <div class="gauge" id="g-alt-box"><b id="g-alt">0</b><span>m altitude</span></div>
+  <div class="gauge wide"><b id="g-place"></b><span id="g-dir"></span></div>
+  <div id="g-power"><i></i></div>
+</section>
+<div id="cockpit-top" hidden>
+  <span id="cockpit-keys"></span>
+  <button id="cockpit-cam" class="panel">Camera (C)</button>
+  <button id="cockpit-exit" class="panel">Exit (Esc)</button>
+</div>
+<div id="pads" hidden aria-hidden="true"><div id="stick"><i></i></div><div id="buttons"><button data-t="boost">Boost</button><button data-t="up">Up</button><button data-t="down">Down</button></div></div>
+
+<div id="hud"></div>
 <div id="measure-tip" hidden></div>
 <div id="toast" role="status" hidden></div>
 <script type="module" src="app.js"></script>
