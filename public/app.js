@@ -290,6 +290,7 @@ function groundTrack(s) {
 
 // ---------- selection
 let hls = null;
+let snapshotMode = false;
 let timers = [];
 function closeCard() {
   hls?.destroy(); hls = null;
@@ -373,7 +374,12 @@ function screen(cam) {
   const img = Object.assign(el('img'), { src: `/api/still/${cam.id}?t=${Math.floor(Date.now() / 6e4)}`, alt: `Latest picture from ${cam.name}` });
   const state = el('span', 'state mono', cam.live ? 'Connecting' : 'Offline now');
   box.append(img, state);
-  if (cam.live) play(cam, box, state);
+  img.onerror = () => { state.textContent = 'Offline now'; state.classList.remove('live'); };
+  if (snapshotMode) {
+    state.textContent = 'Snapshot';
+    const tick = setInterval(() => { if (S.sel?.id !== cam.id) { clearInterval(tick); return; } img.src = `/api/still/${cam.id}?t=${Date.now()}`; }, 20000);
+    timers.push(tick);
+  } else if (cam.live) play(cam, box, state);
   return box;
 }
 async function play(cam, box, state) {
@@ -458,6 +464,7 @@ function stopFollow() {
 let lastFrame = 0;
 let smooth = null;
 function frame(t) {
+  fetch('/api/watch/_probe').then((r) => r.json()).then((d) => { snapshotMode = !!d.snapshot; }).catch(() => {});
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (t - lastFrame) / 1000);
   lastFrame = t;

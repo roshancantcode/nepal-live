@@ -1,0 +1,22 @@
+[
+  {"id":"lukla-airport","name":"Lukla Airport","place":"Buddha Lodge","lat":27.6867,"lon":86.7296,"owner":"Webcam Nepal","live":true,"video":"z9p8WOz5XIY","channel":"UCCCVkU6r9ZTD8E4z7AtuOIw","match":"LUKLA AIRPORT"},
+  {"id":"lukla-runway","name":"Lukla Runway","place":"Himalaya Lodge","lat":27.6879,"lon":86.7316,"owner":"Webcam Nepal","live":true,"video":"dvGUacX_wWY","channel":"UCCCVkU6r9ZTD8E4z7AtuOIw","match":"LUKLA RUNWAY"},
+  {"id":"everest","name":"Mount Everest","place":"Hotel Everest View","lat":27.8146,"lon":86.7252,"owner":"Webcam Nepal","live":true,"video":"8v5TTTXNk1U","channel":"UCCCVkU6r9ZTD8E4z7AtuOIw","match":"MOUNT EVEREST.*HOTEL EVEREST VIEW"},
+  {"id":"ama-dablam","name":"Everest and Ama Dablam","place":"Hotel Everest View","lat":27.8149,"lon":86.7256,"owner":"Webcam Nepal","live":true,"video":"XNS6iXjQ4GM","channel":"UCCCVkU6r9ZTD8E4z7AtuOIw","match":"AMA DABLAM"},
+  {"id":"hev-entrance","name":"Hotel Everest View entrance","place":"Syangboche","lat":27.8143,"lon":86.7249,"owner":"Webcam Nepal","live":true,"video":"BndXHwLByjw","channel":"UCCCVkU6r9ZTD8E4z7AtuOIw","match":"MAIN ENTRANCE"},
+  {"id":"hev-helipad","name":"Everest Helipad","place":"Hotel Everest View","lat":27.814,"lon":86.7255,"owner":"Webcam Nepal","live":true,"video":"udxNsIGv-sg","channel":"UCCCVkU6r9ZTD8E4z7AtuOIw","match":"HELIPAD"},
+  {"id":"pheriche","name":"Pheriche Panorama","place":"Everest region","lat":27.8939,"lon":86.8203,"owner":"Webcam Nepal","live":false,"video":"NTQ-vivjeP0","channel":"UCCCVkU6r9ZTD8E4z7AtuOIw","match":"PHERICHE"},
+  {"id":"dingboche","name":"Dingboche","place":"Hotel Tashi Delek","lat":27.892,"lon":86.831,"owner":"Webcam Nepal","live":true,"video":"5XSkU_RQyp8","channel":"UC218wobn6CQcvqAzgFwaJuw","match":"DINGBOCHE"},
+  {"id":"kote","name":"Kote, Mera Peak trail","place":"Lama Lodge","lat":27.6967,"lon":86.8389,"owner":"Webcam Nepal","live":true,"video":"D2t_MUlkBn8","channel":"UC218wobn6CQcvqAzgFwaJuw","match":"KOTE"},
+  {"id":"halesi","name":"Halesi","place":"Khotang","lat":27.1937,"lon":86.6233,"owner":"Webcam Nepal","live":true,"video":"7QIJcgZKXn8","channel":"UCp8FhsgzNmYR6F1HxTDMTvw","match":"HALESI"},
+  {"id":"simikot","name":"Simikot Airport","place":"Humla","lat":29.9711,"lon":81.8189,"owner":"Webcam Nepal","live":true,"video":"Gs5WSTmcUfg","channel":"UCWfgJK-WM3xrLYvwZWMP1ew","match":"SIMIKOT"},
+  {"id":"abc","name":"Annapurna Base Camp","place":"Annapurna Guest House","lat":28.5306,"lon":83.8781,"owner":"Webcam Nepal","live":true,"video":"6erj7ooA6CM","channel":"UCCCVkU6r9ZTD8E4z7AtuOIw","match":"ANNAPURNA BASE CAMP"},
+  {"id":"machapuchare","name":"Machapuchare","place":"Annapurna Base Camp","lat":28.5302,"lon":83.8787,"owner":"Webcam Nepal","live":true,"video":"NUN4Pgi0j9E","channel":"UCbv8BrmNooNIUu9QDmOp7Qw","match":"MACHAPUCHARE"},
+  {"id":"ghandruk","name":"Ghandruk, Himalaya view","place":"Hotel Milan","lat":28.3764,"lon":83.8075,"owner":"Webcam Nepal","live":true,"video":"MKrqVX45Fu0","channel":"UCCCVkU6r9ZTD8E4z7AtuOIw","match":"GHANDRUK"},
+  {"id":"ghandruk-2","name":"Ghandruk village","place":"Hotel Milan","lat":28.3761,"lon":83.808,"owner":"Webcam Nepal","live":true,"video":"wYxOjxCgiVg","channel":"UCbv8BrmNooNIUu9QDmOp7Qw","match":"GHANDRUK"},
+  {"id":"chhomrong","name":"Chhomrong","place":"Excellent View Top Lodge","lat":28.4156,"lon":83.8189,"owner":"Webcam Nepal","live":true,"video":"Ho6dgZ-4yUk","channel":"UCbv8BrmNooNIUu9QDmOp7Qw","match":"CHHOMRONG"},
+  {"id":"snow-leopard-thermal","name":"Snow Leopard Watch, thermal","place":"Manang","lat":28.6667,"lon":84.0167,"owner":"Webcam Nepal","live":true,"video":"zxpW-wcIriU","channel":"UC9X5f7YQk1zbaWGEoBuGvKQ","match":"SNOW LEOPARD WATCH"},
+  {"id":"snow-leopard-haven","name":"Snow Leopard Haven","place":"Manang","lat":28.6671,"lon":84.0174,"owner":"Webcam Nepal","live":true,"video":"ZVI8EwuyHD4","channel":"UC9X5f7YQk1zbaWGEoBuGvKQ","match":"SNOW LEOPARD HAVEN"},
+  {"id":"sarangkot","name":"Sarangkot, Annapurna view","place":"Hotel Annapurna View","lat":28.2439,"lon":83.9486,"owner":"Hotel Annapurna View","live":true,"video":"CzdOD3mlCGo","channel":"UC2HxvkD-_My3Zzo3HJZqdmQ","match":"."},
+  {"id":"kathmandu-ring","name":"Kathmandu, live street view","place":"Kathmandu","lat":27.7172,"lon":85.324,"owner":"24Nepal","live":true,"video":"PVvIVCkmQDY","channel":"UCJKH8wYxFYeufDnvy1MPofA","match":"Katmandu|Kathmandu"}
+]
