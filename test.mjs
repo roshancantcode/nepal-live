@@ -1,0 +1,14 @@
+import assert from 'node:assert';
+import { plane, river, air } from './api.mjs';
+import { allowed, rewrite } from './cameras.mjs';
+const now = Date.now();
+assert.strictEqual(plane({ hex: 'x', lat: 999 }, now), null);
+assert.strictEqual(plane({ hex: 'abc', lat: 28, lon: 85, alt_geom: 32808, gs: 100, track: 90, seen_pos: 0 }, now).alt, 10000);
+assert.strictEqual(river({ waterLevelOn: new Date(now).toISOString(), waterLevel: 5, warningLevel: 4, dangerLevel: 6, point: { coordinates: [85, 28] }, title: 't' }, now).level, 1);
+assert.strictEqual(river({ waterLevelOn: new Date(now - 1e10).toISOString(), waterLevel: 5, point: { coordinates: [85, 28] } }, now), null);
+assert.strictEqual(air({ dateTime: new Date(now).toISOString(), aqi: 150, point: { coordinates: [85, 28] }, name: 'a', observation: [] }, now).aqi, 150);
+assert.strictEqual(allowed('https://r5---sn-x.googlevideo.com/x').hostname.endsWith('googlevideo.com'), true);
+for (const bad of ['https://evil.com/x', 'http://127.0.0.1/', 'https://googlevideo.com.evil.com/']) assert.throws(() => allowed(bad));
+assert.match(rewrite('#tag\nseg1.ts', 'https://r5.googlevideo.com/a/'), /\/api\/segment\?u=/);
+assert.match(rewrite('#EXT-X-MEDIA:URI="audio.m3u8"', 'https://r5.googlevideo.com/a/'), /URI="\/api\/segment/);
+console.log('ok');

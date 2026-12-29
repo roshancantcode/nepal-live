@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Nepal Live</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-mode="normal">
+<div id="map"></div>
+<canvas id="boxes" aria-hidden="true"></canvas>
+<div id="scan" aria-hidden="true"></div>
+<div id="cross" aria-hidden="true"></div>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <filter id="nvg" color-interpolation-filters="sRGB"><feColorMatrix values=".05 .1 .03 0 0  .5 .9 .25 0 .02  .1 .2 .06 0 .01  0 0 0 1 0"/></filter>
+  <filter id="flir" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values=".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0"/>
+    <feComponentTransfer><feFuncR type="table" tableValues=".03 .28 .72 .96 1 1"/><feFuncG type="table" tableValues=".02 .05 .16 .5 .83 1"/><feFuncB type="table" tableValues=".16 .45 .42 .14 .25 .9"/></feComponentTransfer></filter>
+</svg>
+
+<header id="top" class="panel">
+  <button id="menu" class="icon" aria-label="Layers" aria-expanded="false" aria-controls="layers"><svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
+  <h1>Nepal Live</h1>
+  <div id="search">
+    <input id="q" type="search" placeholder="Search a place, flight, camera or coordinates" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="results" aria-label="Search">
+    <ul id="results" role="listbox" hidden></ul>
+  </div>
+  <time id="clock" class="mono"></time>
+</header>
+
+<aside id="layers" class="panel" aria-label="Layers">
+  <h2>Layers</h2>
+  <ul id="layer-list"></ul>
+  <h2>Map</h2>
+  <div class="seg" id="base"><button data-base="sat">Satellite</button><button data-base="dark">Dark</button></div>
+  <label class="row"><span>3D buildings</span><input type="checkbox" role="switch" id="buildings" checked></label>
+  <label class="row"><span>Tag everything in view</span><input type="checkbox" role="switch" id="tags"></label>
+  <details><summary>Latest events</summary><ul id="feed"></ul></details>
+</aside>
+
+<section id="card" class="panel" aria-live="polite" hidden></section>
+<section id="wall" class="panel" aria-label="All cameras" hidden></section>
+
+<footer id="bar">
+  <div id="hud" class="mono"></div>
+  <div class="panel tools" role="toolbar" aria-label="Views">
+    <div class="seg" id="modes"><button data-mode="normal">Normal</button><button data-mode="crt">CRT</button><button data-mode="nvg">Night</button><button data-mode="flir">Thermal</button><button data-mode="noir">Noir</button></div>
+    <span class="gap"></span>
+    <button id="wall-open">Cameras</button><button id="tour">Tour</button><button id="tilt">2D</button><button id="home">Reset</button><button id="share">Share</button>
+  </div>
+  <div class="panel replay">
+    <button id="play" class="icon" aria-label="Replay the last 14 days"><svg viewBox="0 0 16 16"><path d="M5 3l8 5-8 5z" fill="currentColor"/></svg></button>
+    <input id="day" type="range" min="0" max="14" value="14" aria-label="Day to show">
+    <span id="day-text" class="mono">All days</span>
+  </div>
+</footer>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
